@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>建国顔で建国</title>
+<meta name="claude:search" content="王様の3Dの顔を指でひっぱって変顔を作り、その顔で国を動かすバカゲー。六角形のマップで建国顔・傾国顔・亡国顔・救国顔・護国顔を使い分け、10年(10分)でお金を増やす。マリオ64のタイトル画面の顔遊びとシヴィライゼーション風の陣取りを混ぜた、明るくポップなハイパーカジュアルゲーム。">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@800;900&display=swap">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<main id="app">
+  <canvas id="map" aria-label="王国の地図"></canvas>
+  <section id="stage" hidden>
+    <i class="rays"></i><canvas id="gl"></canvas>
+    <div id="top"></div><div id="bot"></div>
+  </section>
+  <header id="hud" hidden>
+    <div class="row"><div class="pill money"><i class="coin"></i><b id="money">0</b><small>万</small></div><div class="pill" id="inc"></div><span class="sp"></span>
+      <button class="ico" id="bSnd" aria-label="音"></button><button class="ico" id="bPause" aria-label="一時停止"><svg viewBox="0 0 24 24"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg></button></div>
+    <div class="time"><div class="bar"><i id="tbar"></i></div><b id="date"></b></div>
+  </header>
+  <p id="news" role="status"></p>
+  <section id="sheet" hidden></section>
+  <canvas id="fx"></canvas>
+  <section id="modal" hidden></section>
+  <p id="load">王様が顔を洗っています…</p>
+</main>
+<script src="three.min.js"></script><script src="faces.js"></script><script src="logic.js"></script><script src="head.js"></script><script src="sound.js"></script><script src="map.js"></script><script src="app.js"></script>
+</body></html>
