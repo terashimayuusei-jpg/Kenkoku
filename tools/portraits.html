@@ -1,16 +1,16 @@
 <!DOCTYPE html><meta charset="utf-8"><title>肖像の書き出し</title>
 <!-- 登場人物とお手本の肖像を作る。開くと window.OUT に {名前: dataURL} が入る -->
 <script type="module">
-import * as THREE from '../vendor/three.min.js'; import { loadAssets, Head, studio, IDEAL } from '../face.js'; import { Faces } from '../faces.js'; import { quality } from '../hair.js';
+import * as THREE from '../vendor/three.min.js'; import { loadAssets, Head, studio, IDEAL } from '../face.js'; import { Faces } from '../faces.js'; import { createPhoto } from '../photo.js';
 const S = 360, NPC = {
-  doya: ['#6d2530', { base: 2, hair: 5, color: 0, makeup: 0, eye: 1, beard: 2 }, { browT: [.9, .35], browY: [.55, -.35], smile: [.85, .1], eyeO: -.42, noseH: .5, noseT: .35, chinL: .35, jaw: .35, age: .6 }, .2],
+  doya: ['#6d2530', { base: 2, hair: 5, color: 0, makeup: 0, eye: 1, beard: 2 }, { browT: [.7, .2], browY: [.9, -.6], smile: [.85, .1], eyeO: -.42, noseH: .5, noseT: .35, chinL: .35, jaw: .35, age: .6 }, .2],
   shobon: ['#3f7480', { base: 1, hair: 6, color: 7, makeup: 0, eye: 3, beard: 0 }, { browT: -.95, browY: .3, smile: -.85, eyeT: -.9, eyeO: .1, chinL: -.3 }, -.14],
   puku: ['#a9697b', { base: 4, hair: 10, color: 1, makeup: 1, eye: 0, beard: 0, crown: 0 }, { cheek: 1, jaw: .2, mouthW: -.8, lip: .4, eyeO: .5, browY: .6, smile: .15, chinL: -.4 }, .12],
   suya: ['#9a7138', { base: 0, hair: 3, color: 4, makeup: 0, eye: 0, beard: 3, crown: 0 }, { eyeO: -1, browY: .4, browT: -.3, smile: .55, open: .28, ear: .6, cheek: .3, age: .3, tone: .5 }, -.18] };
 const LOSE = { eyeO: .95, eyeT: 0, browT: -.75, browY: .7, open: .9, smile: -.3, chinL: .4, noseT: 0, mouthW: 0 };
-const R = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); R.setSize(S * 2, S * 2); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = .95;
-await loadAssets('../assets/'); const sc = new THREE.Scene(); studio(sc, R); const cam = new THREE.PerspectiveCamera(16, 1, 1, 60); cam.position.set(0, -.3, 14); const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'), O = {}; let h; x.imageSmoothingQuality = 'high';
-function shot(n, col, cfg, pose, ry) { const q = { crown: 1, beard: 0, ...cfg }; if (!h) { h = new Head(q); sc.add(h.group); } else h.set(q); h.setPose(pose, true); h.blink = 0; h.update(); h.group.rotation.y = ry; R.render(sc, cam); const g = x.createRadialGradient(S * .5, S * .38, 10, S * .5, S * .45, S * .8), C = new THREE.Color(col), m = (k, t) => '#' + C.clone().lerp(new THREE.Color(k), t).getHexString(); g.addColorStop(0, m('#ffffff', .72)); g.addColorStop(1, m('#8d877e', .25)); x.fillStyle = g; x.fillRect(0, 0, S, S); x.drawImage(R.domElement, 0, 0, S, S); O[n] = c.toDataURL('image/jpeg', .86); }
+const R = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); R.setSize(S * 2, S * 2); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap;
+await loadAssets('../assets/'); const sc = new THREE.Scene(), ph = createPhoto(R); studio(sc, R); sc.add(ph.bg); const cam = new THREE.PerspectiveCamera(15.4, 1, 1, 60); cam.position.set(0, -.32, 14); const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'), O = {}; let h; x.imageSmoothingQuality = 'high';
+function shot(n, col, cfg, pose, ry) { const q = { crown: 1, beard: 0, ...cfg }; if (!h) { h = new Head(q, ph.res); sc.add(h.group); } else h.set(q); ph.backdrop(col); h.setPose(pose, true); h.blink = 0; h.update(); h.group.rotation.y = ry; R.shadowMap.needsUpdate = true; ph.render(sc, cam, .6); x.drawImage(R.domElement, 0, 0, S, S); O[n] = c.toDataURL('image/jpeg', .86); }
 for (const k in NPC) { const [col, cfg, pose, ry] = NPC[k]; shot(k, col, cfg, pose, ry); shot(k + '_x', col, cfg, { ...pose, ...LOSE }, ry * .4); }
 for (const k in IDEAL) shot('ref_' + k, Faces.F[k].color, IDEAL[k].cfg, IDEAL[k].pose, k === 'found' ? -.28 : .1);
 window.OUT = JSON.stringify(O);
