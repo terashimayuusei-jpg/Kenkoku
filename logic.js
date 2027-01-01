@@ -1,19 +1,20 @@
 // ゲームのルール(画面に依存しない)。時間の単位は秒。60秒 = 1年、600秒 = 10年。
-const Logic = (() => {
-  const END = 600, COLS = 6, ROWS = 11;
+export const Logic = (() => {
+  const END = 600, COLS = 7, ROWS = 11;
   const rnd = n => Math.floor(Math.random() * n), pick = a => a[rnd(a.length)];
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const p10 = v => clamp(Math.round(v), 1, 10);
 
+  // 敵は「ドヤ帝国」ひとつだけ。拠点が各地に散らばっている。民心は帝国全体で共有する
+  const EMPIRE = { name: 'ドヤ帝国', king: 'ドヤ顔皇帝ドヤール', color: '#93283a' };
+  const base = (name, at, mil, rich, taste, main) => ({ name, king: EMPIRE.king, foe: 1, emp: 1, main, at, color: EMPIRE.color, p: { mil, mood: 6, rich, bond: 1 }, taste });
   const NATIONS = [
-    { name: 'ゴリマッチョ帝国', king: '筋肉皇帝バルク三世', foe: 1, at: [1, 1], color: '#d8432f', p: { mil: 8, mood: 6, rich: 5, bond: 1 }, taste: 'crown' },
-    { name: 'ネチネチ公国', king: '粘着公ネッチョリーニ', foe: 1, at: [4, 1], color: '#7d4bb3', p: { mil: 5, mood: 5, rich: 9, bond: 1 }, taste: 'nose' },
-    { name: 'ドヤ王国', king: 'ドヤ顔王ドヤール', foe: 1, at: [5, 5], color: '#2b3f9e', p: { mil: 6, mood: 8, rich: 7, bond: 2 }, taste: 'hair' },
-    { name: 'ションボリ王国', king: '涙王ショボーン', foe: 0, at: [0, 6], color: '#1f9bb5', p: { mil: 2, mood: 3, rich: 6, bond: 5 }, taste: 'hair' },
-    { name: 'モチモチ共和国', king: 'もち大統領プクー', foe: 0, at: [1, 9], color: '#f08cae', p: { mil: 3, mood: 7, rich: 4, bond: 6 }, taste: 'nose' },
-    { name: 'オヒルネ諸島', king: '寝太郎酋長スヤァ', foe: 0, at: [4, 9], color: '#e8842a', p: { mil: 4, mood: 9, rich: 5, bond: 4 }, taste: 'ear' },
+    base('帝都ドヤポリス', [3, 0], 8, 9, 'crown', 1), base('西の見張り砦', [0, 2], 6, 4, 'ear'), base('東の港町', [6, 2], 4, 8, 'lip'), base('南東の鉱山町', [6, 8], 5, 7, 'nose'), base('南の飛び地', [1, 9], 3, 5, 'hair'),
+    { name: 'ションボリ王国', king: '涙王ショボーン', foe: 0, at: [0, 6], color: '#2f7f8c', p: { mil: 2, mood: 3, rich: 6, bond: 5 }, taste: 'hair' },
+    { name: 'モチモチ共和国', king: 'もち大統領プクー', foe: 0, at: [4, 9], color: '#b76a80', p: { mil: 3, mood: 7, rich: 4, bond: 6 }, taste: 'nose' },
+    { name: 'オヒルネ諸島', king: '寝太郎酋長スヤァ', foe: 0, at: [6, 5], color: '#b3803a', p: { mil: 4, mood: 9, rich: 5, bond: 4 }, taste: 'ear' },
   ];
-  const HOME = [2, 5];
+  const HOME = [3, 5];
   const TERRAIN = { plain: { name: '平原', inc: 12, hard: 1 }, forest: { name: '森', inc: 10, hard: 1 }, mount: { name: '山', inc: 9, hard: .7 }, gold: { name: '金鉱', inc: 30, hard: .7 } };
 
   const id = (c, r) => r * COLS + c;
@@ -36,14 +37,17 @@ const Logic = (() => {
     G.nations = NATIONS.map(n => ({ ...n, p: { ...n.p }, cap: id(...n.at), alive: 1, crisis: 0 }));
     G.nations.forEach((n, k) => { Object.assign(tiles[n.cap], { own: k + 1, ter: 'plain', prog: 100, lv: 2 }); });
     G.nations.forEach((n, k) => {
-      neighbors(n.cap).filter(i => tiles[i].own < 0 && dist(i, home) > 1).sort(() => Math.random() - .5).slice(0, 3)
+      neighbors(n.cap).filter(i => tiles[i].own < 0 && dist(i, home) > 1).sort(() => Math.random() - .5).slice(0, n.main ? 3 : 2)
         .forEach(i => Object.assign(tiles[i], { own: k + 1, prog: 100, lv: 1 }));
     });
     const free = tiles.map((_, i) => i).filter(i => tiles[i].own < 0).sort(() => Math.random() - .5);
-    free.slice(0, 3).forEach(i => tiles[i].ter = 'gold');
-    free.slice(3, 8).forEach(i => tiles[i].chest = 1);
+    free.slice(0, 4).forEach(i => tiles[i].ter = 'gold');
+    free.slice(4, 9).forEach(i => tiles[i].chest = 1);
     return G;
   }
+  const bases = G => G.nations.filter(n => n.emp && n.alive);
+  function mood(G, n, d) { const v = p10(n.p.mood + d); if (n.emp) bases(G).forEach(o => o.p.mood = v); n.p.mood = v; }
+  function defect(G, n) { const b = bases(G)[0]; n.foe = 1; n.emp = 1; n.crisis = 0; n.p.bond = 1; n.color = EMPIRE.color; if (b) n.p.mood = b.p.mood; } // 味方が帝国に寝返る
   const mine = G => G.tiles.map((_, i) => i).filter(i => G.tiles[i].own === 0 && G.tiles[i].prog >= 100);
   const doneTriads = G => TRIADS.filter(t => t.every(i => G.tiles[i].own === 0 && G.tiles[i].prog >= 100));
   function refreshCastle(G) {
@@ -62,7 +66,7 @@ const Logic = (() => {
   function actionsFor(G, i) {
     const t = G.tiles[i], out = [], far = dist(G.king, i) > 3;
     const add = (kind, face, label, base, note) => {
-      const dur = base + (far && kind !== 'guard' ? 15 : 0);
+      const dur = Math.min(30, base + (far && kind !== 'guard' ? 15 : 0)); // 3ヶ月(15秒)か半年(30秒)
       out.push({ kind, face, label, dur, note, cost: COST[kind], tile: i, nation: t.own > 0 ? t.own - 1 : -1, ok: G.t + dur <= END, why: '残り時間が足りない' });
     };
     if (t.own === 0 && t.prog >= 100) { if (t.lv < 3) add('grow', 'found', 'もっと発展させる', 15, '収入が増える'); }
@@ -77,6 +81,11 @@ const Logic = (() => {
     if (i !== G.king && (t.own <= 0)) add('move', null, 'ここへ移動', 15, t.chest ? '宝箱がある' : '次の行動先に近づく');
     return out;
   }
+  const atkOf = n => n.p.mil * .64 + 1.4, 
+    wall = (G, n) => n.main && n.emp ? (bases(G).length - 1) * .7 : 0, // 帝都は、ほかの拠点が残るほど守りが固い
+    defOf = (G, n) => n.p.mil * .6 + n.p.mood * .4 + 2 + wall(G, n);
+  // 勝つのに必要な顔の点数(連打ボーナスが6割入る前提)
+  const need = (G, a) => { const n = G.nations[a.nation]; return Math.ceil((a.kind === 'ruin' ? defOf(G, n) - G.castle * .3 - .9 : atkOf(n) - G.castle * .2 - .9) * 10); };
   function begin(G, a, score) { G.act = { ...a, score, push: 0, el: 0, from: G.king, done: false }; gain(G, -a.cost); return G.act; }
 
   function takeover(G, k, owner) { G.tiles.forEach(t => { if (t.own === k + 1) { t.own = owner; t.prog = 100; t.lv = Math.max(1, t.lv); } }); G.nations[k].alive = 0; G.nations[k].crisis = 0; }
@@ -94,18 +103,19 @@ const Logic = (() => {
     } else if (a.kind === 'move') {
       r.title = '到着'; if (t.chest) { t.chest = 0; const m = 50 + rnd(5) * 10; r.money += gain(G, m, 'luck'); r.title = '宝箱発見！'; r.lines.push('中には金貨と、だれかの入れ歯。'); } else r.lines.push('空気がおいしい。とくに何も起きなかった。');
     } else if (a.kind === 'lure') {
-      const m = Math.round(S / 3), w = Math.round(S / 3.5); n.p.mood = p10(n.p.mood - m); n.p.mil = p10(n.p.mil - w);
+      const m = Math.round(S / 4.5), w = Math.round(S / 3.5); mood(G, n, -m); n.p.mil = p10(n.p.mil - w);
       r.money += gain(G, n.p.rich * S * .9, 'loot'); if (S > 5) n.p.rich = p10(n.p.rich - 1);
-      r.win = S >= 4; r.title = r.win ? '国が傾いた！' : 'あまり傾かなかった'; r.lines.push(r.win ? `${n.king}は仕事を放り出し、ポエムを書きはじめた。` : `${n.king}は3秒だけ見とれた。`); r.lines.push(`武力-${w}、民心-${m}`);
+      r.win = S >= 4; r.title = r.win ? '国が傾いた！' : 'あまり傾かなかった'; r.lines.push(r.win ? `${n.king}は仕事を放り出し、ポエムを書きはじめた。` : `${n.king}は3秒だけ見とれた。`); r.lines.push(`この拠点の武力-${w}、帝国全体の民心-${m}`);
     } else if (a.kind === 'ruin') {
-      const def = n.p.mil * .6 + n.p.mood * .4 + 2, atk = S + G.castle * .3;
+      const def = defOf(G, n), atk = S + G.castle * .3;
       r.win = atk >= def;
       if (r.win) {
         const friend = !n.foe; r.money += gain(G, n.p.rich * 22, 'loot'); takeover(G, a.nation, 0); G.stat.ruined++;
-        r.title = `${n.name}、滅亡！`; r.lines.push('あまりの幸の薄さに全国民がもらい泣きし、涙の洪水で国が流れた。領土は全部もらった。');
+        r.title = n.emp ? `${n.name}、陥落！` : `${n.name}、滅亡！`; r.lines.push('あまりの幸の薄さに全国民がもらい泣きし、涙の洪水で城が流れた。領土は全部もらった。');
+        if (n.emp) { const left = bases(G); if (left.length) { left.forEach(o => o.p.mil = p10(o.p.mil + (n.main ? -2 : 1))); r.lines.push(n.main ? '皇帝は荷馬車で逃げた。残る拠点の武力-2' : `帝国の拠点は残り${left.length}。警戒が強まり、武力+1`); } else { G.stat.unified = 1; r.money += gain(G, 600, 'loot'); r.title = 'ドヤ帝国、完全消滅！'; r.lines.push('最後の拠点も落ちた。大陸統一のお祝い金 600万。'); } }
         if (friend) { G.stat.betrayed++; G.nations.forEach(o => { if (o.alive && !o.foe) o.p.bond = p10(o.p.bond - 3); }); r.lines.push('他の味方がドン引きしている。絆-3'); }
       } else {
-        n.p.mil = p10(n.p.mil - 1); n.p.mood = p10(n.p.mood - 1); if (!n.foe) { n.foe = 1; n.p.bond = 1; n.crisis = 0; r.lines.push('裏切りがバレて敵になった。'); }
+        n.p.mil = p10(n.p.mil - 1); mood(G, n, -1); if (!n.foe) { defect(G, n); r.lines.push('裏切りがバレて、ドヤ帝国に寝返られた。'); }
         r.title = '滅ぼしきれず！'; r.lines.push(`顔の圧 ${atk.toFixed(1)} に対し、守り ${def.toFixed(1)}。先に傾国顔で弱らせよう。`);
       }
     } else if (a.kind === 'save') {
@@ -113,8 +123,8 @@ const Logic = (() => {
       if (r.win) { n.p.bond = p10(n.p.bond + b); n.p.mood = p10(n.p.mood + 1); if (n.crisis) n.p.rich = p10(n.p.rich + 1); r.money += gain(G, n.p.rich * S * (n.crisis ? 1.2 : .6), 'ally'); n.crisis = 0; G.stat.saved++; r.title = '国が救われた！'; r.lines.push(`${n.king}は泣きながら王の顔を国旗にした。`, `絆+${b}`); }
       else { r.title = '救えなかった'; r.lines.push('「お気持ちだけで」と言われた。'); }
     } else if (a.kind === 'guard') {
-      const atk = n.p.mil * .7 + 1.5, def = S + G.castle * .2; r.win = def >= atk;
-      if (r.win) { n.p.mil = p10(n.p.mil - 1); r.money += gain(G, n.p.rich * 5, 'loot'); G.stat.guarded++; r.title = '国を守りきった！'; r.lines.push(`${n.name}の兵は顔を見て回れ右。落とした財布を回収した。`); }
+      const atk = atkOf(n), def = S + G.castle * .2; r.win = def >= atk;
+      if (r.win) { n.p.mil = p10(n.p.mil - 1); r.money += gain(G, n.p.rich * 5, 'loot'); G.stat.guarded++; r.title = '国を守りきった！'; r.lines.push(`帝国兵は顔を見て回れ右。落とした財布を回収した。`); }
       else {
         const lost = mine(G).filter(i => i !== id(...HOME)).sort((x, y) => dist(x, n.cap) - dist(y, n.cap))[0];
         const loss = Math.round(G.money * .12); gain(G, -loss); r.money = -loss; r.title = '守りきれず！'; r.lines.push(`顔の圧 ${def.toFixed(1)} に対し、敵の勢い ${atk.toFixed(1)}。`);
@@ -130,10 +140,10 @@ const Logic = (() => {
     const inc = income(G); G.money += (inc.land + inc.ally) * dt / 60; G.src.land += inc.land * dt / 60; G.src.ally += inc.ally * dt / 60;
     if (G.act) G.act.el += dt;
     const live = G.nations.filter(n => n.alive), foes = live.filter(n => n.foe), pals = live.filter(n => !n.foe);
-    if (G.t >= G.nextGrow) { G.nextGrow += 45; if (foes.length) { const n = pick(foes), k = pick(['mil', 'mood']); n.p[k] = p10(n.p[k] + 1); } }
+    if (G.t >= G.nextGrow) { G.nextGrow += 45; if (foes.length) { const n = pick(foes); if (Math.random() < .6) n.p.mil = p10(n.p.mil + 1); else mood(G, n, 1); } }
     if (G.t >= G.nextCool) {
       G.nextCool += 75;
-      pals.forEach(n => { n.p.bond = p10(n.p.bond - 1); if (n.p.bond <= 1) { n.foe = 1; n.crisis = 0; n.p.mil = p10(n.p.mil + 3); G.ev.push({ k: 'news', s: `ほったらかしにされた${n.name}が敵になった！` }); } });
+      pals.forEach(n => { n.p.bond = p10(n.p.bond - 1); if (n.p.bond <= 1) { defect(G, n); n.p.mil = p10(n.p.mil + 2); G.ev.push({ k: 'news', s: `ほったらかしにされた${n.name}が、ドヤ帝国に寝返った` }); } });
     }
     if (G.t >= G.nextCrisis) {
       G.nextCrisis = G.t + 60; const c = pals.filter(n => !n.crisis);
@@ -147,8 +157,7 @@ const Logic = (() => {
     if (G.t >= END - 1e-6) { G.t = END; G.over = true; G.money = Math.round(G.money); }
   }
   const attackAction = (G, k) => ({ kind: 'guard', face: 'guard', label: '護国顔で守る', dur: 15, cost: 0, tile: id(...HOME), nation: k, ok: true });
-  const RANKS = [[0, '顔だけ村長'], [1200, '半熟国王'], [2500, '一人前の顔面君主'], [4000, '大陸の名物顔'], [6000, '顔面大帝'], [8000, '伝説の顔面神']];
+  const RANKS = [[0, '顔だけ村長'], [1000, '半熟国王'], [2200, '一人前の顔面君主'], [3800, '大陸の名物顔'], [5600, '顔面大帝'], [7500, '伝説の顔面神']];
   const rankOf = m => RANKS.filter(r => m >= r[0]).pop()[1];
-  return { END, COLS, ROWS, NATIONS, TERRAIN, HOME: id(...HOME), RANKS, id, neighbors, dist, newGame, tick, actionsFor, begin, resolve, income, tileIncome, doneTriads, refreshCastle, attackAction, rankOf, clamp, pick };
+  return { need, END, COLS, ROWS, EMPIRE, NATIONS, bases, TERRAIN, HOME: id(...HOME), RANKS, id, neighbors, dist, newGame, tick, actionsFor, begin, resolve, income, tileIncome, doneTriads, refreshCastle, attackAction, rankOf, clamp, pick };
 })();
-if (typeof module !== 'undefined') module.exports = Logic;
