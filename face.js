@@ -1,70 +1,78 @@
-// リアルな3Dの顔。土台はMakeHuman(CC0)のデータ。表情モーフ + つまみの影響場(GPU)で変形する。
+// リアルな3Dの顔。土台はMakeHuman(CC0)の形データ。
+// 眉・目・鼻・口・輪郭は、それぞれ専用の形の変化(スライダー)で動く。となりのパーツは巻きこまない。
 import * as THREE from './vendor/three.min.js';
-import { makeHair, makeCrown, hairMaterial } from './hair.js';
+import { makeHair, makeCrown, hairMaterial, ribbons, STYLES, quality } from './hair.js';
 const { sin, cos, PI, sqrt, exp, abs, max, min, hypot, atan2 } = Math;
 export const clamp = (v, a, b) => max(a, min(b, v));
-const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, lerp = (a, b, t) => a + (b - a) * t;
 
-// ───── つまみ: 名前, 表示名, x, y, z, 影響半径, 最大の引き, 左右ペア, 影響場の倍率(残りは表情モーフが受けもつ) ─────
-const H = [
-  ['browIn', '眉頭', .17, -.27, 1.27, .17, .34, 1, .55], ['browOut', '眉尻', .6, -.22, 1.1, .2, .42, 1, .8],
-  ['eyeUp', '上まぶた', .4, -.27, 1.24, .14, .3, 1, .28], ['eyeLow', '下まぶた', .4, -.47, 1.2, .13, .26, 1, .35], ['eyeOut', '目尻', .6, -.38, 1.08, .15, .32, 1, .75],
-  ['cheek', 'ほほ', .68, -.85, .95, .32, .5, 1, .8], ['ear', '耳', 1.1, -.35, 0, .34, .8, 1, 1],
-  ['corner', '口角', .26, -1.27, 1.17, .16, .4, 1, .55], ['jaw', 'エラ', .7, -1.2, .45, .36, .5, 1, .8],
-  ['hairS', '髪', 1.05, -.05, .25, .5, .85, 1, 1], ['fringe', '前髪', 0, .42, 1.32, .36, .6, 0, 1],
-  ['nose', '鼻', 0, -.85, 1.5, .24, .8, 0, 1], ['lipUp', '上くちびる', 0, -1.18, 1.38, .13, .26, 0, .6], ['lipLow', '下くちびる', 0, -1.38, 1.36, .16, .46, 0, .25],
-  ['chin', 'アゴ', 0, -1.62, 1.1, .34, .75, 0, 1], ['crown', '王冠', 0, 1.02, .75, .5, .7, 0, 1],
+// ───── スライダー: 名前, 部位, 表示名, 左端, 右端, 左右別々に動かせるか, 最小値 ─────
+export const SLIDERS = [
+  ['jaw', 'line', 'エラ', '細い', '張る'], ['chinL', 'line', 'アゴの長さ', '短い', '長い'], ['cheek', 'line', 'ほほ', 'こける', 'ふっくら', 1], ['chinW', 'line', 'アゴ先の幅', '細い', '広い'], ['bone', 'line', '頬骨', '低い', '高い', 1], ['chinF', 'line', 'アゴの前後', '引く', '出す'],
+  ['browY', 'brow', '高さ', '低い', '高い', 1], ['browT', 'brow', '角度', '下がり眉', 'つり眉', 1], ['browX', 'brow', '眉間', '寄せる', '離す', 1], ['browW', 'brow', '太さ', '細い', '太い'],
+  ['eyeO', 'eye', '開き', '細める', '見開く', 1], ['eyeT', 'eye', '目尻の高さ', 'たれ目', 'つり目', 1], ['eyeW', 'eye', '目の幅', '丸く', '切れ長', 1], ['eyeS', 'eye', '大きさ', '小さい', '大きい', 1], ['eyeX', 'eye', '目の間隔', 'せまい', '広い', 1], ['lid', 'eye', 'まぶた', '一重', '二重', 1],
+  ['noseH', 'nose', '高さ', '低い', '高い'], ['noseL', 'nose', '長さ', '短い', '長い'], ['noseW', 'nose', '小鼻の幅', '細い', '広い'], ['noseT', 'nose', '鼻先の向き', '下向き', '上向き'],
+  ['smile', 'mouth', '口角', '下げる', '上げる', 1], ['open', 'mouth', '口の開き', 'とじる', 'あける', 0, 0], ['mouthW', 'mouth', '口の幅', '小さい', '大きい'], ['lip', 'mouth', 'くちびる', '薄い', '厚い'], ['mouthY', 'mouth', '口の位置', '下', '上'],
+  ['ear', 'ear', '耳の大きさ', '小さい', '大きい', 1], ['wing', 'ear', '耳の開き', 'ねかせる', '立てる', 1], ['crown', 'ear', '王冠の高さ', '低い', '高い', 0, 0],
+  ['hairV', 'hair', 'ボリューム', 'おさえる', '盛る'], ['fringe', 'hair', '前髪の長さ', '短い', '長い'],
+  ['beardD', 'beard', '濃さ', '薄い', '濃い'],
+  ['age', 'base', '年齢感', '若い', '渋い', 0, 0], ['deep', 'base', '彫り', '浅い', '深い'], ['tone', 'base', '肌の色', '色白', '日焼け'],
+].map(([id, tab, jp, lo, hi, pair = 0, mn = -1]) => ({ id, tab, jp, lo, hi, pair, min: mn }));
+export const SL = Object.fromEntries(SLIDERS.map(s => [s.id, s]));
+const KEYS = SLIDERS.flatMap(s => s.pair ? [s.id + 'R', s.id + 'L'] : [s.id]), zero = () => Object.fromEntries(KEYS.map(k => [k, 0]));
+const keysOf = id => SL[id].pair ? [id + 'R', id + 'L'] : [id];
+
+// ───── 顔立ち: 素の顔を決める土台 ─────
+export const BASES = [
+  { name: 'しょうゆ顔', f: 0, p: { lip: -.3, mouthW: .12, browW: .1 }, tone: .45, lash: .62 },
+  { name: '塩顔', f: 0, p: { deep: -.3, lid: -.9, eyeS: -.28, eyeO: -.12, eyeW: .35, noseH: -.1, noseW: -.2, lip: -.6, jaw: -.3, bone: -.3, browW: -.35, mouthW: -.1 }, tone: -.5, lash: .35 },
+  { name: 'ソース顔', f: 0, p: { deep: .4, lid: .9, eyeS: .3, noseH: .45, jaw: .35, bone: .35, lip: 0, browW: .55, browY: -.3, chinW: .2 }, tone: .55, lash: .8 },
+  { name: 'シブ顔', f: 0, p: { age: .7, deep: .2, browW: .2, browY: -.2, cheek: -.45, jaw: .2, eyeO: -.2, lip: -.45, noseL: .15, chinW: .15, smile: -.08 }, tone: .35, lash: .4 },
+  { name: '女優顔', f: 1, p: { eyeS: .12, browW: -.45 }, tone: -.35, lash: .9 },
+];
+export const BEARDS = ['なし', '無精ひげ', '口ひげ', 'あごひげ', '口ひげとあごひげ', 'フルひげ'];
+
+// ───── つまみ: 引っぱると、対応するスライダーが動く ─────
+const H = [ // 名前, 表示名, 部位, x, y, 左右ペア, 横の動き, 縦の動き(上), 縦の動き(下)
+  ['browIn', '眉頭', 'brow', .18, -.25, 1, ['browX', .09], ['browT', -.13]], ['brow', '眉', 'brow', .42, -.215, 1, null, ['browY', .11]], ['browOut', '眉尻', 'brow', .63, -.245, 1, null, ['browT', .13]],
+  ['eyeUp', '上まぶた', 'eye', .38, -.295, 1, null, ['eyeO', .09]], ['eyeLow', '下まぶた', 'eye', .38, -.445, 1, null, ['eyeS', -.08]], ['eyeOut', '目尻', 'eye', .55, -.37, 1, ['eyeW', .07], ['eyeT', .085]],
+  ['cheek', 'ほほ', 'line', .72, -.88, 1, ['cheek', .15]], ['jaw', 'エラ', 'line', .74, -1.24, 1, ['jaw', .13]], ['chin', 'アゴ', 'line', 0, -1.66, 0, null, ['chinL', -.2]],
+  ['nose', '鼻', 'nose', 0, -.85, 0, null, ['noseH', .14], ['noseL', -.12]], ['wing', '小鼻', 'nose', .17, -.9, 1, ['noseW', .055]],
+  ['corner', '口角', 'mouth', .26, -1.275, 1, ['mouthW', .08], ['smile', .1]], ['lipUp', '上くちびる', 'mouth', 0, -1.18, 0, null, ['lip', .05]], ['lipLow', '下くちびる', 'mouth', 0, -1.38, 0, null, ['open', -.24]],
+  ['ear', '耳', 'ear', 1.09, -.5, 1, ['wing', .14], ['ear', .2]], ['hairS', '髪', 'hair', 1.08, .08, 1, ['hairV', .34], ['hairV', .6]], ['fringe', '前髪', 'hair', 0, .34, 0, null, ['fringe', -.22]], ['crown', '王冠', 'ear', 0, 1.02, 0, null, ['crown', .38]],
 ];
 export const HANDLES = [];
-for (const [n, jp, x, y, z, sig, mx, pair, k] of H) for (const sd of pair ? [1, -1] : [0]) HANDLES.push({ id: n + (sd > 0 ? 'R' : sd < 0 ? 'L' : ''), n, jp, sd, p: [x * (sd || 1), y, z], sig, max: mx, k });
-HANDLES.forEach(h => h.mate = h.sd ? HANDLES.findIndex(o => o.n === h.n && o.sd === -h.sd) : -1);
+for (const [n, jp, tab, x, y, pair, mx, my, dn] of H) for (const sd of pair ? [1, -1] : [0]) HANDLES.push({ id: n + (sd > 0 ? 'R' : sd < 0 ? 'L' : ''), n, jp, tab, sd, x: x * (sd || 1), y, mx, my, dn: dn || my || null });
 export const IX = Object.fromEntries(HANDLES.map((h, i) => [h.id, i]));
-const NH = HANDLES.length, zOf = (h, l) => h.n === 'nose' ? 1.15 * l : 0; // 鼻は引いたぶん前に高くなる
-// 顔立ちの仕上げ: 目は大きく、鼻すじは細く、くちびるは小さめ、アゴ先はすっきり(k: 0=メンズ 1=ガールズ)
-function refine(b, n, k) {
-  const g = (x, w) => exp(-(x / w) * (x / w));
-  for (let i = 0; i < n; i++) {
-    const q = i * 3, sd = b[q] < 0 ? -1 : 1; let x = abs(b[q]), y = b[q + 1], z = b[q + 2]; if (z < .2 || y < -2.1 || y > .1) continue; const fr = sm(.45, .9, z);
-    const ex = x - .41, ey = y + .375, f = g(ex, .27) * g(ey, .17) * fr; y += ey * (.24 - .05 * k) * f; x += ex * .11 * f;
-    const nf = g(y + .86, .15) * g(x, .26) * sm(.9, 1.15, z); x *= 1 - (.25 - .07 * k) * nf; z += .03 * g(x, .07) * g(y + .6, .17) * fr;
-    const m = y + 1.275, lf = g(x, .32) * g(m, .15) * fr; y -= m * (.15 - .07 * k) * lf; x *= 1 - .05 * lf;
-    const j = sm(-.8, -1.4, y) * (1 - sm(-1.72, -2.05, y)); x *= 1 - (.05 + .02 * k) * j;
-    b[q] = x * sd; b[q + 1] = y; b[q + 2] = z;
-  }
-}
-// パーツごとの効き方
-const TUNE = {
-  skin: () => 1, suit: () => 0,
-  hair: n => ({ browIn: .15, browOut: .15, eyeUp: .2, eyeLow: .2, eyeOut: .2, corner: .2, ear: .35, hairS: 1.15, fringe: 1.15, crown: .45 }[n] ?? .7),
-  brow: n => ({ eyeUp: .2, eyeLow: 0, fringe: 0, hairS: 0 }[n] ?? 1), lash: () => 1, eye: n => ({ eyeUp: 0, eyeLow: 0, browIn: 0, browOut: 0, eyeOut: .3, cheek: .5, nose: .4 }[n] ?? .6),
-  teeth: n => ({ nose: 0, cheek: .2, jaw: .2 }[n] ?? .8), crown: n => ({ crown: 1, fringe: .3, hairS: .15 }[n] ?? .3),
-};
-const skinTune = n => n === 'hairS' || n === 'fringe' || n === 'crown' ? .12 : 1;
+
+// ───── 髪と王冠だけを動かす影響場。顔には使わない ─────
+const FIELDS = [['hairSR', 1.05, -.05, .25, .55], ['hairSL', -1.05, -.05, .25, .55], ['top', 0, 1, -.1, .7], ['fringe', 0, .42, 1.32, .36], ['crown', 0, 1.02, .75, .5], ['cheekR', .9, -.85, .5, .36], ['cheekL', -.9, -.85, .5, .36], ['jawR', .85, -1.3, .35, .36], ['jawL', -.85, -1.3, .35, .36], ['earR', 1.12, -.6, .05, .36], ['earL', -1.12, -.6, .05, .36]];
+const FX = Object.fromEntries(FIELDS.map((f, i) => [f[0], i])), NF = FIELDS.length;
+const TUNE = { hair: n => n === 'crown' ? .2 : 1, crown: n => ({ crown: 1, top: .9 }[n] ?? 0) };
 
 // ───── 変形シェーダー ─────
-export const field = { hP: { value: HANDLES.map(h => new THREE.Vector4(...h.p, 1 / (h.sig * h.sig))) } };
-export const DEFORM = `
-uniform vec4 hP[${NH}]; uniform vec3 hD[${NH}]; uniform float hK[${NH}];
+const field = { hP: { value: FIELDS.map(f => new THREE.Vector4(f[1], f[2], f[3], 1 / (f[4] * f[4]))) } };
+const DEFORM = `
+uniform vec4 hP[${NF}]; uniform vec3 hD[${NF}]; uniform float hK[${NF}];
 void kaoDeform(inout vec3 p, inout vec3 n, inout vec3 t){
   vec3 q=p; mat3 J=mat3(1.);
-  for(int i=0;i<${NH};i++){ vec3 d=hD[i]*hK[i]; if(dot(d,d)<1e-7) continue; vec3 r=q-hP[i].xyz; r.z*=.8; float w=exp(-dot(r,r)*hP[i].w); if(w<.004) continue; p+=w*d; r.z*=.8; J+=outerProduct(d,-2.*hP[i].w*w*r); }
+  for(int i=0;i<${NF};i++){ vec3 d=hD[i]*hK[i]; if(dot(d,d)<1e-7) continue; vec3 r=q-hP[i].xyz; r.z*=.8; float w=exp(-dot(r,r)*hP[i].w); if(w<.004) continue; p+=w*d; r.z*=.8; J+=outerProduct(d,-2.*hP[i].w*w*r); }
   n=normalize(transpose(inverse(J))*n); t=normalize(J*t);
-}`;
-export function deformable(mat, tune, hD, key, extra) { // 材質に変形を仕込む
-  const hK = { value: new Float32Array(HANDLES.map(h => tune(h.n) )) };
+}`, STILL = '\nvoid kaoDeform(inout vec3 p, inout vec3 n, inout vec3 t){}';
+export function deformable(mat, tune, hD, key, extra) { // 材質に変形を仕込む(tune が無ければ動かさない)
+  const hK = tune && { value: new Float32Array(FIELDS.map(f => tune(f[0].replace(/[RL]$/, '')))) };
   mat.onBeforeCompile = s => {
-    s.uniforms.hP = field.hP; s.uniforms.hD = hD; s.uniforms.hK = hK;
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>' + DEFORM);
+    if (tune) { s.uniforms.hP = field.hP; s.uniforms.hD = hD; s.uniforms.hK = hK; }
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>' + (tune ? DEFORM : STILL));
     if (!mat.isMeshDepthMaterial) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 kP=position, kN=normal, kT=vec3(1.,0.,0.); kaoDeform(kP,kN,kT); vec3 objectNormal=kN;\n#ifdef USE_TANGENT\nvec3 objectTangent=tangent.xyz;\n#endif').replace('#include <begin_vertex>', 'vec3 transformed=kP;');
     else s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 kP=position, kN=vec3(0.,0.,1.), kT=vec3(1.,0.,0.); kaoDeform(kP,kN,kT); vec3 transformed=kP;');
     if (extra) extra(s);
   };
-  mat.customProgramCacheKey = () => key; return mat;
+  mat.customProgramCacheKey = () => key + (tune ? '' : '0'); return mat;
 }
-const depthMat = (tune, hD, key, map) => deformable(new THREE.MeshDepthMaterial(Object.assign({ depthPacking: THREE.RGBADepthPacking }, map)), tune, hD, 'd' + key);
 
 // ───── 生え際(hair.js と共用) ─────
-export const HAIRLINE = `float sq(float x){return x*x;} float hairline(vec3 p){ float a=abs(atan(p.x,p.z+.05)); float y=mix(.5,.44,smoothstep(.0,.6,a)); y=mix(y,-.05,smoothstep(.62,1.12,a)); y=mix(y,-.02,smoothstep(1.2,1.5,a)); y=mix(y,-.95,smoothstep(1.65,2.1,a)); return p.y-y; }`;
+export const HAIRLINE = `float sq(float x){return x*x;} float hairline(vec3 p){ float a=abs(atan(p.x,p.z+.05)); float y=mix(.5,.44,smoothstep(.0,.6,a)); y=mix(y,-.05,smoothstep(.62,1.12,a)); y=mix(y,-.02,smoothstep(1.2,1.5,a))-.24*smoothstep(1.14,1.27,a)*smoothstep(1.5,1.38,a); y=mix(y,-.95,smoothstep(1.65,2.1,a)); return p.y-y; }`;
 
 // ───── 肌 ─────
 const SSS = s => s.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
@@ -80,26 +88,26 @@ const SSS = s => s.replace('#include <lights_physical_pars_fragment>', THREE.Sha
 }
 `));
 export const MAKEUPS = [
-  { name: '素肌', lip: '#b9776f', lipIn: '#9c5552', lipA: .35, shadow: '#b98a78', shA: .0, liner: .25, blush: 0, bag: .5, gloss: .42, tone: [1.03, 1.03, 1.05], lash: 0 },
-  { name: 'ナチュラル', lip: '#cb7068', lipIn: '#a83c3c', lipA: .58, shadow: '#d99a7c', shA: .35, liner: .55, blush: .3, bag: .8, gloss: .22, tone: [1.04, 1.01, 1], lash: 0 },
-  { name: 'スモーキー', lip: '#a85a52', lipIn: '#8e3d3c', lipA: .7, shadow: '#4b3138', shA: .85, liner: 1, blush: .1, bag: .55, gloss: .34, tone: [1, .99, 1.02], lash: 1 },
-  { name: 'ステージ', lip: '#d8344a', lipIn: '#a8142c', lipA: .88, shadow: '#b4586a', shA: .7, liner: 1, blush: .4, bag: 1, gloss: .14, tone: [1.05, 1.01, 1.02], lash: 1 },
+  { name: 'なし', lip: '#a8695f', lipIn: '#8c4c47', lipA: .42, shadow: '#b98a78', shA: 0, liner: .12, blush: 0, bag: .25, gloss: .46, tone: [1, 1, 1], lash: 0 },
+  { name: 'ナチュラル', lip: '#c0705f', lipIn: '#9c4640', lipA: .6, shadow: '#c48f74', shA: .3, liner: .5, manL: .7, blush: .3, bag: .55, gloss: .28, tone: [1.04, 1.02, 1.02], lash: 0 },
+  { name: '目もと強め', lip: '#a05c52', lipIn: '#87413e', lipA: .65, shadow: '#3f2c2e', shA: .85, liner: 1, blush: .1, bag: .45, gloss: .36, tone: [1.01, 1, 1.02], lash: 1 },
+  { name: '赤リップ', lip: '#b3202e', lipIn: '#8a1020', lipA: .88, shadow: '#a5655c', shA: .55, liner: .9, blush: .3, bag: .5, gloss: .2, tone: [1.05, 1.03, 1.03], lash: 1 },
 ];
 function skinMaterial(tex, pore, hD, U) {
   const m = new THREE.MeshPhysicalMaterial({ map: tex, normalMap: pore, roughness: .43, specularIntensity: .85, envMapIntensity: .8, sheen: .0 }); m.normalScale.set(.55, .55);
-  return deformable(m, skinTune, hD, 'skin', s => {
+  return deformable(m, null, null, 'skin', s => {
     Object.assign(s.uniforms, U);
-    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aM; varying vec4 vM; varying vec3 vR;`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvM=aM; vR=position;`).replace('#include <uv_vertex>', '#include <uv_vertex>').replace('vec3 transformed=kP;', 'vec3 transformed=kP; vM=aM; vR=position;');
-    s.fragmentShader = SSS(s.fragmentShader).replace('#include <common>', `#include <common>\n${HAIRLINE}
-      varying vec4 vM; varying vec3 vR; uniform vec3 uLip,uLipIn,uShadow,uTone,uHair; uniform float uLipA,uShA,uLiner,uBlush,uBag,uGloss,uScalp,uPale; float kLip,kWet;`)
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aM; attribute vec3 aR; varying vec4 vM; varying vec3 vR;`).replace('vec3 transformed=kP;', 'vec3 transformed=kP; vM=aM; vR=aR;');
+    s.fragmentShader = SSS(s.fragmentShader).replace('#include <common>', `#include <common>\n${HAIRLINE} ${BROW_GL} ${BEARD_GL} float hash2(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+      varying vec4 vM; varying vec3 vR; uniform vec3 uLip,uLipIn,uShadow,uTone,uHair; uniform float uLipA,uShA,uLiner,uBlush,uBag,uGloss,uScalp,uPale,uTan,uAge,uBrow,uBrowW,uLid,uMan; uniform vec3 uFur,uBeard; float kLip,kWet;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-      { vec3 c=diffuseColor.rgb; float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,.74); c=pow(c,vec3(.80)); c*=vec3(1.05,1.005,.985)*uTone; c=mix(c,vec3(.93,.90,.91),uPale);
+      { vec3 c=diffuseColor.rgb; float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,.74); c=pow(c,vec3(.84)); c*=vec3(1.02,.985,.95)*uTone; c*=uTan>0.?mix(vec3(1.),vec3(.80,.66,.54),uTan):mix(vec3(1.),vec3(1.10,1.13,1.17),-uTan); c=mix(c,vec3(.93,.90,.91),uPale);
         float ax=abs(vR.x); float ey=vR.y+.38; float front=smoothstep(.5,.9,vR.z);
-        float bl=exp(-(sq((ax-.58)/.24)+sq((vR.y+.78)/.17)))*front; c=mix(c,c*vec3(1.06,.72,.72),bl*(.22+uBlush)*.75);
+        float bl=exp(-(sq((ax-.58)/.24)+sq((vR.y+.78)/.17)))*front; c=mix(c,c*vec3(1.06,.72,.72),bl*(.16+uBlush)*.75);
         float ns=exp(-(sq(vR.x/.14)+sq((vR.y+.86)/.13)))*front; c*=mix(vec3(1.),vec3(1.02,.93,.92),ns*.6);
         c*=mix(vec3(1.),vec3(1.0,.90,.87),exp(-sq((vR.y+1.27)/.16)-sq(ax/.36))*front*.35);
         float nz=smoothstep(1.0,1.16,vR.z); // 鼻すじのシェーディングとハイライト
-        c*=mix(vec3(1.),vec3(.80,.70,.67),exp(-sq((ax-.135)/.05))*smoothstep(-.92,-.72,vR.y)*smoothstep(-.28,-.42,vR.y)*front*.72);
+        c*=mix(vec3(1.),vec3(.80,.70,.67),exp(-sq((ax-.135)/.05))*smoothstep(-.92,-.72,vR.y)*smoothstep(-.28,-.42,vR.y)*front*.38);
         c*=mix(vec3(1.),vec3(.80,.68,.65),exp(-sq((ax-.19)/.07)-sq((vR.y+.33)/.09))*front*.45);
         c=mix(c,min(c*1.13,vec3(1.)),exp(-sq(vR.x/.038))*smoothstep(-.88,-.74,vR.y)*smoothstep(-.34,-.48,vR.y)*nz*.5);
         c*=mix(vec3(1.),vec3(.88,.79,.76),exp(-sq((ax-.86)/.14)-sq((vR.y+1.06)/.26))*.5);
@@ -110,24 +118,29 @@ function skinMaterial(tex, pore, hD, U) {
         c=mix(c,c*vec3(.86,.74,.72),exp(-sq(dl/.05))*(1.-up)*.28);
         c=mix(c,uShadow*.9,exp(-sq(dl/.045))*(1.-up)*(.35+.65*outer)*uShA*.75);
         float bag=exp(-sq((dl-.058)/.030))*(1.-up)*front; c=mix(c,min(c*1.16,vec3(1.)),bag*uBag*.6); c*=1.-exp(-sq((dl-.112)/.018))*(1.-up)*front*uBag*.10*smoothstep(.56,.4,ax)*smoothstep(.2,.3,ax);
-        c*=1.-exp(-sq((du-.062)/.010))*up*smoothstep(.2,.28,ax)*.30; // 二重の線
+        c*=1.-exp(-sq((du-.060)/.010))*up*smoothstep(.2,.28,ax)*.55*uLid; // 二重の線
+        { float fd=exp(-sq((ax-(.20+.36*(-.93-vR.y)))/.020))*smoothstep(-1.24,-1.12,vR.y)*(1.-smoothstep(-1.0,-.93,vR.y))*front; c*=mix(vec3(1.),vec3(.78,.68,.64),fd*(.10+.62*uAge)); // ほうれい線
+          float cr=0.; for(int i=0;i<3;i++){ float f=float(i)-1.; cr+=exp(-sq((vR.y+.375-f*.05-(ax-.6)*f*.55)/.0055)); } c*=1.-cr*smoothstep(.57,.63,ax)*(1.-smoothstep(.72,.80,ax))*front*.30*uAge; // 目尻のしわ
+          float fw=exp(-sq((vR.y-.10-.02*cos(ax*5.))/.008))+exp(-sq((vR.y-.22-.02*cos(ax*5.))/.008)); c*=1.-fw*smoothstep(.55,.2,ax)*front*.20*uAge; c*=1.-exp(-sq((ax-.055)/.010))*smoothstep(-.33,-.27,vR.y)*smoothstep(-.14,-.20,vR.y)*front*.28*uAge;
+          float sp=hash2(floor(vMapUv*520.)); c*=1.-step(.985,sp)*.10*uAge*front; }
         float wing=smoothstep(.022,.006,abs((vR.y+.372)-(ax-.56)*.40))*smoothstep(.52,.56,ax)*smoothstep(.72,.62,ax)*step(.7,vR.z);
         float ln=max(smoothstep(.014+.022*uLiner,.004+.018*uLiner,du)*up,wing*step(.5,uLiner)); c=mix(c,vec3(.045,.03,.03),ln*clamp(uLiner+.25,.0,1.)*.95);
         c=mix(c,vec3(.10,.06,.055),smoothstep(.012,.0,dl)*(1.-up)*outer*uLiner*.5);
         kLip=smoothstep(-.010,.014,vM.y); float in1=smoothstep(.02,.085,vM.y); vec3 lc=mix(uLip,uLipIn,in1); vec3 nat=c*vec3(.93,.66,.64); c=mix(c,mix(nat,lc,uLipA),kLip);
         c=mix(c,vec3(.16,.03,.035),smoothstep(.10,.16,vM.y));
-        float hl=hairline(vR); c=mix(c,mix(c*.5,uHair*.55,.8),smoothstep(-.02,.16,hl)*uScalp);
+        { vec3 bm=beardMask(vR,step(.05,uBeard.x)); float bd=clamp(dot(bm,uBeard),0.,1.)*(1.-kLip); float dt=mix(.72,1.,step(.45,hash2(floor(vMapUv*900.)))); c=mix(c,mix(c*vec3(.62,.64,.68),uFur*1.6+c*.16,.55),bd*.62*dt); }
+        c=mix(c,uFur*1.25+c*.12,browMask(vR,uBrowW)*uBrow);
+        { float inn=(1.-smoothstep(.30,.36,abs(vR.x)))*(1.-smoothstep(.68,.86,vR.z))*smoothstep(-.4,-.3,vR.z)*smoothstep(-1.62,-1.56,vR.y)*(1.-smoothstep(-1.02,-.96,vR.y)); c=mix(c,vec3(.018,.004,.004),inn); } float hl=hairline(vR); c=mix(c,mix(c*.3,uHair*.3,.9),smoothstep(-.02,.16,hl)*uScalp);
         kWet=smoothstep(.012,.0,min(du,dl));
         diffuseColor.rgb=c; }`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor=roughness; { float tz=exp(-(sq(vR.x/.2)))*step(.6,vR.z); roughnessFactor-=tz*.07; roughnessFactor=mix(roughnessFactor,uGloss,kLip*.9); roughnessFactor=mix(roughnessFactor,.16,kWet*.6); roughnessFactor=mix(roughnessFactor,.8,smoothstep(0.,.1,hairline(vR))*uScalp); }`)
       .replace('#include <aomap_fragment>', `{ float a=clamp(vM.x*1.15,0.,1.); vec3 ac=pow(vec3(a),vec3(.86,1.08,1.14)); reflectedLight.indirectDiffuse*=ac; reflectedLight.directDiffuse*=mix(vec3(1.),ac,.72); reflectedLight.indirectSpecular*=a*a; reflectedLight.directSpecular*=mix(1.,a,.8); }`);
   });
 }
-const LASH = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('vec3 transformed=kP;', 'vec3 transformed=kP; vR=position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a*=mix(.42,1.,smoothstep(-.42,-.38,vR.y));'); };
 // ───── 目 ─────
 function eyeMaterial(hD, U, sd) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .09, clearcoat: 1, clearcoatRoughness: .02, envMapIntensity: .75, specularIntensity: .5 });
-  return deformable(m, TUNE.eye, hD, 'eye', s => {
+  return deformable(m, null, null, 'eye', s => {
     Object.assign(s.uniforms, U, { uC: U['uC' + sd], uSc: U['uSc' + sd] });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vD; varying vec3 vR; varying vec3 vVe; uniform mat3 uGaze; uniform vec3 uC; uniform float uSc;')
       .replace('vec3 kP=position, kN=normal', 'vD=position/.193; vR=uC+uGaze*(position+normal*.010*smoothstep(.82,.97,vD.z))*uSc; vec3 kP=vR, kN=uGaze*normal')
@@ -150,113 +163,193 @@ function poreTex() { return canvasTex(512, 512, (g, w, h) => { const a = new Flo
 // ───── データ読みこみ ─────
 export let DATA = null;
 export async function loadAssets(base, onProgress = () => {}) {
-  const files = { json: 'head.json', skin: 'skin.jpg', lashA: 'lashA.png', lashB: 'lashB.png', brow: 'brow.png', teeth: 'teeth.jpg', suit_n: 'suit_n.jpg' }, out = {}, got = {}; const TOTAL = 2038679;
+  const files = { json: 'head.json', skin: 'skin.jpg', lashA: 'lashA.png', lashB: 'lashB.png', teeth: 'teeth.jpg', suit_n: 'suit_n.jpg' }, out = {}, got = {}; const TOTAL = 3185000;
   const img = f => new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ng(Error(f)); i.src = base + f; }); // fetch が使えない場所では img で読む
   await Promise.all(Object.entries(files).map(async ([k, f]) => { let r; try { r = await fetch(base + f); } catch (e) { if (k === 'json') throw e; out[k] = await img(f); return; } if (!r.ok) throw Error(f); const rd = r.body.getReader(), ch = []; for (;;) { const { done, value } = await rd.read(); if (done) break; ch.push(value); got[k] = (got[k] || 0) + value.length; onProgress(min(1, Object.values(got).reduce((a, b) => a + b, 0) / TOTAL)); } out[k] = new Blob(ch); }));
   const J = JSON.parse(await out.json.text()), B = Uint8Array.from(atob(J.bin), c => c.charCodeAt(0)).buffer, TY = { i2: Int16Array, u2: Uint16Array, u1: Uint8Array }, rd = r => new TY[r[2]](B, r[0], r[1]);
   const tex = async (b, srgb) => { const t = new THREE.Texture(await createImageBitmap(b, { imageOrientation: 'flipY', premultiplyAlpha: 'none' })); t.flipY = false; t.needsUpdate = true; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const P = {}; for (const [n, p] of Object.entries(J.parts)) { const pos = r => Float32Array.from(rd(r), v => v / 32767 * 4); P[n] = { n: p.n, m: pos(p.m), f: pos(p.f), uv: Float32Array.from(rd(p.uv), v => v / 65535), idx: rd(p.idx), mo: {} }; for (const [k, [i, d, sc]] of Object.entries(p.mo)) P[n].mo[k] = { i: rd(i), d: Float32Array.from(rd(d), v => v / 32767 * sc) }; for (const [k, [a, lo, hi]] of Object.entries(p.at || {})) (P[n].at = P[n].at || {})[k] = Float32Array.from(rd(a), v => lo + v / 255 * (hi - lo)); }
-  DATA = { eye: J.eye, parts: P, tex: { skin: await tex(out.skin, 1), lashA: await tex(out.lashA), lashB: await tex(out.lashB), brow: await tex(out.brow), teeth: await tex(out.teeth, 1), suit_n: await tex(out.suit_n), iris: irisTex(), pore: poreTex() } };
+  const S0 = P.skin, mir = rd(J.mir); for (const k of Object.keys(S0.mo)) if (k.endsWith('R')) { const { i, d } = S0.mo[k]; const at = new Int32Array(S0.n).fill(-1); i.forEach((v, q) => at[v] = q); const I2 = []; for (let v = 0; v < S0.n; v++) if (at[mir[v]] >= 0) I2.push(v); S0.mo[k.slice(0, -1) + 'L'] = { i: Uint16Array.from(I2), d: Float32Array.from(I2.flatMap(v => { const q = at[mir[v]] * 3; return [-d[q], d[q + 1], d[q + 2]]; })) }; } // 左は右の鏡うつし
+  DATA = { eye: J.eye, eyeMo: J.eyeMo, parts: P, tex: { skin: await tex(out.skin, 1), lashA: await tex(out.lashA), lashB: await tex(out.lashB), teeth: await tex(out.teeth, 1), suit_n: await tex(out.suit_n), iris: irisTex(), pore: poreTex() } };
   DATA.tex.pore.repeat.set(9, 7); // UVの継ぎ目で法線が割れないよう、同じ位置の頂点を覚えておく
   const s = P.skin, mp = new Map(); s.rep = new Uint32Array(s.n); for (let i = 0; i < s.n; i++) { const k = Math.round(s.m[i * 3] * 4000) + ',' + Math.round(s.m[i * 3 + 1] * 4000) + ',' + Math.round(s.m[i * 3 + 2] * 4000); if (!mp.has(k)) mp.set(k, i); s.rep[i] = mp.get(k); }
   return DATA;
 }
-function normals(pos, idx, rep) { const n = new Float32Array(pos.length); for (let t = 0; t < idx.length; t += 3) { const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3, ax = pos[b] - pos[a], ay = pos[b + 1] - pos[a + 1], az = pos[b + 2] - pos[a + 2], bx = pos[c] - pos[a], by = pos[c + 1] - pos[a + 1], bz = pos[c + 2] - pos[a + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const k of [a, b, c]) { const r = rep ? rep[k / 3] * 3 : k; n[r] += x; n[r + 1] += y; n[r + 2] += z; } } for (let i = 0; i < n.length; i += 3) { const r = rep ? rep[i / 3] * 3 : i; if (r !== i) { n[i] = n[r]; n[i + 1] = n[r + 1]; n[i + 2] = n[r + 2]; continue; } const l = hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; } return n; }
+function normals(pos, idx, rep, n) { n = n ? n.fill(0) : new Float32Array(pos.length); for (let t = 0; t < idx.length; t += 3) { const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3, ax = pos[b] - pos[a], ay = pos[b + 1] - pos[a + 1], az = pos[b + 2] - pos[a + 2], bx = pos[c] - pos[a], by = pos[c + 1] - pos[a + 1], bz = pos[c + 2] - pos[a + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const k of [a, b, c]) { const r = rep ? rep[k / 3] * 3 : k; n[r] += x; n[r + 1] += y; n[r + 2] += z; } } for (let i = 0; i < n.length; i += 3) { const r = rep ? rep[i / 3] * 3 : i; if (r !== i) { n[i] = n[r]; n[i + 1] = n[r + 1]; n[i + 2] = n[r + 2]; continue; } const l = hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; } return n; }
 
-export const EYES = [['ダークブラウン', '#3a1d0e'], ['ヘーゼル', '#6b4320'], ['グレー', '#565d66'], ['アイスブルー', '#3f647f'], ['バイオレット', '#4d3c6b']];
+export const EYES = [['ダークブラウン', '#2e170c'], ['ブラック', '#150c08'], ['ライトブラウン', '#5a3519'], ['グレー', '#4c5258'], ['ブルー', '#35566f']];
+// ───── 眉とひげ: 肌に植えた毛。肌が動くと一緒に動く ─────
+const browY = u => -.268 + .042 * sm(0, .5, u) - .036 * sm(.66, 1.06, u), browH = (u, t) => (.036 * sm(-.04, .16, u) * (1 - .82 * sm(.45, 1.02, u)) + .004) * (1 + .62 * t);
+const BROW_GL = `float browMask(vec3 p,float t){ float u=(abs(p.x)-.125)/.55; float yc=-.268+.042*smoothstep(0.,.5,u)-.036*smoothstep(.66,1.06,u); float h=(.036*smoothstep(-.04,.16,u)*(1.-.82*smoothstep(.45,1.02,u))+.004)*(1.+.62*t); return smoothstep(1.25,.35,abs(p.y-yc)/h)*smoothstep(-.06,.10,u)*smoothstep(1.06,.9,u)*step(.7,p.z); }`;
+// ひげの生える場所: x=口ひげ y=アゴ z=ほほからモミアゲ
+function beardMask(x, y, z, mu) {
+  const a = abs(x), fr = sm(.55, .85, z), must = sm(-1.145, -1.115, y) * sm(-.975, -1.04, y + .12 * a) * sm(.36, .22, a) * sm(.0, .035, a + .02) * fr;
+  const chin = (sm(-1.47, -1.52, y) * sm(.34, .22, a) + .8 * sm(-1.44, -1.46, y) * sm(.08, .04, a) + mu * .6 * sm(.25, .32, a) * sm(.40, .32, a) * sm(-1.08, -1.16, y)) * sm(-2.02, -1.88, y) * sm(.2, .5, z);
+  const ln = lerp(-.55, -1.22, sm(.98, .42, a)), side = sm(ln + .1, ln - .08, y) * sm(.3, .42, a) * sm(-2.0, -1.8, y) * sm(-.02, .12, z) * sm(-.35, -.5, y) * sm(1.0, .93, a); return [must, min(1, chin), side];
+}
+const BEARD_GL = `vec3 beardMask(vec3 p,float mu){ float a=abs(p.x), fr=smoothstep(.55,.85,p.z); float must=smoothstep(-1.15,-1.11,p.y)*(1.-smoothstep(-1.02,-.985,p.y))*(1.-smoothstep(.28,.36,a))*fr;
+  float ch=((1.-smoothstep(-1.53,-1.45,p.y))*(1.-smoothstep(.2,.36,a))+.8*(1.-smoothstep(-1.47,-1.43,p.y))*(1.-smoothstep(.04,.09,a))+mu*.6*smoothstep(.25,.32,a)*(1.-smoothstep(.32,.40,a))*(1.-smoothstep(-1.17,-1.07,p.y)))*smoothstep(-2.02,-1.88,p.y)*smoothstep(.2,.5,p.z);
+  float ln=mix(-.55,-1.22,1.-smoothstep(.42,.98,a)); float sd=(1.-smoothstep(ln-.09,ln+.11,p.y))*smoothstep(.28,.42,a)*smoothstep(-2.,-1.8,p.y)*smoothstep(-.02,.12,p.z)*(1.-smoothstep(-.5,-.35,p.y))*(1.-smoothstep(.93,1.,a)); return vec3(must,min(1.,ch),sd); }`;
+const BEARD_W = [[0, 0, 0], [1, 1, .7], [1, 0, 0], [0, 1, 0], [1, 1, 0], [1, 1, 1]];
+const rng = s => () => (s = (s * 16807) % 2147483647) / 2147483647, sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], unit = v => { const l = hypot(...v) || 1; return v.map(x => x / l); };
 
 export class Head {
   constructor(cfg = {}) {
-    this.cfg = { type: 0, hair: 0, color: 0, makeup: 1, eye: 0, crown: 1, ...cfg }; this.group = new THREE.Group();
-    this.hD = { value: HANDLES.map(() => new THREE.Vector3()) };
-    this.T = HANDLES.map(() => [0, 0, 0]); this.X = HANDLES.map(() => [0, 0, 0]); this.V = HANDLES.map(() => [0, 0, 0]);
-    this.gaze = [0, 0]; this.gz = [0, 0]; this.blink = 0; this.nextBlink = 2; this.t = 0; this.drag = -1; this.w = {}; this.tw = {};
-    const c3 = () => ({ value: new THREE.Color() }), f = v => ({ value: v });
-    this.U = { uLip: c3(), uLipIn: c3(), uShadow: c3(), uTone: { value: new THREE.Vector3(1, 1, 1) }, uHair: c3(), uLipA: f(.5), uShA: f(0), uLiner: f(0), uBlush: f(0), uBag: f(0), uGloss: f(.3), uScalp: f(1), uPale: f(0) };
-    this.E = { uGaze: { value: new THREE.Matrix3() }, uIris: c3(), tIris: { value: DATA.tex.iris }, uPupil: f(.36), uRi: f(.54), uSc1: f(1), 'uSc-1': f(1), uC1: { value: new THREE.Vector3() }, 'uC-1': { value: new THREE.Vector3() } };
-    this.uOpen = { value: 0 }; const T = DATA.tex, mk = (n, mat, tune, key, dm) => { const p = DATA.parts[n], g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p.n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(p.n * 3), 3)); g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2)); g.setIndex(new THREE.BufferAttribute(p.idx, 1)); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; if (dm !== false) { m.castShadow = true; m.customDepthMaterial = depthMat(tune, this.hD, key, dm); } m.receiveShadow = true; this.group.add(m); return m; };
+    this.cfg = { base: 0, hair: 0, color: 0, makeup: 0, eye: 0, beard: 0, crown: 1, ...cfg }; this.group = new THREE.Group();
+    this.hD = { value: FIELDS.map(() => new THREE.Vector3()) }; this.T = zero(); this.X = zero(); this.V = zero();
+    this.gaze = [0, 0]; this.gz = [0, 0]; this.blink = 0; this.nextBlink = 2; this.t = 0; this.held = {}; this.W = {};
+    const c3 = () => ({ value: new THREE.Color() }), f = v => ({ value: v }), v3 = () => ({ value: new THREE.Vector3() });
+    this.U = { uLip: c3(), uLipIn: c3(), uShadow: c3(), uTone: { value: new THREE.Vector3(1, 1, 1) }, uHair: c3(), uFur: c3(), uLipA: f(.5), uShA: f(0), uLiner: f(0), uBlush: f(0), uBag: f(0), uGloss: f(.3), uScalp: f(1), uPale: f(0), uTan: f(0), uAge: f(0), uBrow: f(0), uBrowW: f(0), uLid: f(0), uMan: f(1), uBeard: v3() };
+    this.E = { uGaze: { value: new THREE.Matrix3() }, uIris: c3(), tIris: { value: DATA.tex.iris }, uPupil: f(.36), uRi: f(.54), uSc1: f(1), 'uSc-1': f(1), uC1: v3(), 'uC-1': v3() };
+    this.uOpen = { value: 0 }; const T = DATA.tex, mk = (n, mat, dm) => { const p = DATA.parts[n], g = new THREE.BufferGeometry(); for (const a of ['position', 'normal', 'aR']) g.setAttribute(a, new THREE.BufferAttribute(new Float32Array(p.n * 3), 3)); g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2)); g.setIndex(new THREE.BufferAttribute(p.idx, 1)); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; if (dm) m.castShadow = true; m.receiveShadow = true; this.group.add(m); return m; };
+    const REST = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aR; varying vec3 vR;').replace('vec3 transformed=kP;', 'vec3 transformed=kP; vR=aR;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;'); };
+    const lash = map => deformable(new THREE.MeshStandardMaterial({ map, color: 0x0a0706, transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide, envMapIntensity: 0 }), null, null, 'lash', s => { REST(s); s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a*=mix(.42,1.,smoothstep(-.42,-.38,vR.y));'); });
     this.M = {
-      skin: mk('skin', skinMaterial(T.skin, T.pore, this.hD, this.U), skinTune, 'skin'),
-      teeth: mk('teeth', deformable(new THREE.MeshPhysicalMaterial({ map: T.teeth, roughness: .22, color: 0xf4efe9, envMapIntensity: .5 }), TUNE.teeth, this.hD, 'teeth', s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('vec3 transformed=kP;', 'vec3 transformed=kP; vR=position;'); s.uniforms.uOpen = this.uOpen; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR; uniform float uOpen;').replace('#include <opaque_fragment>', 'outgoingLight*=smoothstep(.55,1.12,vR.z)*(.03+.92*uOpen);\n#include <opaque_fragment>'); }), TUNE.teeth, 'teeth', false),
-      brow: mk('brow', deformable(new THREE.MeshStandardMaterial({ alphaMap: null, map: T.brow, transparent: true, depthWrite: false, roughness: .7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8, side: THREE.DoubleSide, envMapIntensity: .4 }), TUNE.brow, this.hD, 'brow', s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('vec3 transformed=kP;', 'vec3 transformed=kP; vR=position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a=min(1.,pow(diffuseColor.a,.8)*1.15)*mix(.35,1.,smoothstep(.10,.27,abs(vR.x)));'); }), TUNE.brow, 'brow', false),
-      lashA: mk('lashA', deformable(new THREE.MeshStandardMaterial({ map: T.lashA, color: 0x0a0706, transparent: true, depthWrite: false, roughness: .6, side: THREE.DoubleSide, envMapIntensity: .2 }), TUNE.lash, this.hD, 'lash', LASH), TUNE.lash, 'lash', false),
+      skin: mk('skin', skinMaterial(T.skin, T.pore, null, this.U), 1),
+      teeth: mk('teeth', deformable(new THREE.MeshPhysicalMaterial({ map: T.teeth, roughness: .22, color: 0xf4efe9, envMapIntensity: .5 }), null, null, 'teeth', s => { REST(s); s.uniforms.uOpen = this.uOpen; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uOpen;').replace('#include <opaque_fragment>', 'outgoingLight*=smoothstep(.55,1.12,vR.z)*(.03+1.3*uOpen);\n#include <opaque_fragment>'); })),
+      lashA: mk('lashA', lash(T.lashA)), lashB: mk('lashB', lash(T.lashB)),
     };
-    this.M.lashB = mk('lashB', this.M.lashA.material.clone(), TUNE.lash, 'lash', false); deformable(this.M.lashB.material, TUNE.lash, this.hD, 'lash', LASH); this.M.lashB.material.map = T.lashB;
-    this.M.brow.renderOrder = 2; this.M.lashA.renderOrder = this.M.lashB.renderOrder = 3;
-    const sg = new THREE.SphereGeometry(.193, 64, 48).rotateX(PI / 2); this.eyes = [1, -1].map(sd => { const m = new THREE.Mesh(sg, eyeMaterial(this.hD, this.E, sd)); m.material.customProgramCacheKey = () => 'eye'; m.frustumCulled = false; m.receiveShadow = true; this.group.add(m); return m; });
+    this.M.lashA.renderOrder = this.M.lashB.renderOrder = 3;
+    const sg = new THREE.SphereGeometry(.193, 64, 48).rotateX(PI / 2); this.eyes = [1, -1].map(sd => { const m = new THREE.Mesh(sg, eyeMaterial(null, this.E, sd)); m.material.customProgramCacheKey = () => 'eye'; m.frustumCulled = false; m.receiveShadow = true; this.group.add(m); return m; });
     const sp = DATA.parts.suit, suitG = new THREE.BufferGeometry(); suitG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sp.n * 3), 3)); suitG.setAttribute('uv', new THREE.BufferAttribute(sp.uv, 2)); suitG.setIndex(new THREE.BufferAttribute(sp.idx, 1)); this.M.suit = new THREE.Mesh(suitG, new THREE.MeshPhysicalMaterial({ color: 0x08080a, normalMap: T.suit_n, roughness: .62, sheen: .25, sheenRoughness: .35, sheenColor: new THREE.Color(0x2a2c36), side: THREE.DoubleSide, envMapIntensity: .55 })); this.M.suit.receiveShadow = true; this.M.suit.frustumCulled = false; this.group.add(this.M.suit);
+    this.furMat = hairMaterial(deformable, null, null, 'fur'); this.hairMat = hairMaterial(deformable, TUNE.hair, this.hD); this.fur = {};
     this.build(); this.look();
   }
-  set(o) { const c = { ...this.cfg }; Object.assign(this.cfg, o); if (c.type !== this.cfg.type) this.build(); else if (c.hair !== this.cfg.hair || c.crown !== this.cfg.crown) this.buildHair(); this.look(); this.dirty = true; }
-  build() { // 顔の型(0=メンズ 1=ガールズ 中間も可)
-    const k = this.cfg.type, at = DATA.parts.skin.at; this.base = {};
-    for (const n of ['skin', 'brow', 'lashA', 'lashB', 'teeth', 'suit']) { const p = DATA.parts[n], b = new Float32Array(p.n * 3); for (let i = 0; i < b.length; i++) b[i] = p.m[i] + (p.f[i] - p.m[i]) * k; if (n === 'brow') for (let i = 0; i < p.n; i++) { const q = i * 3, u = clamp((abs(b[q]) - .12) / .62, 0, 1); b[q + 1] -= .030 * sin(u * PI) * (u > .3 ? 1 : .8) + .016 * (1 - u); b[q + 2] += .006; } if (n !== 'suit') refine(b, p.n, k); const nr = normals(b, p.idx, p.rep); this.base[n] = { b, nr, mo: {} }; }
-    const s = DATA.parts.skin, sb = this.base.skin, tmp = new Float32Array(sb.b); // モーフごとの法線差分
-    for (const [m, { i, d }] of Object.entries(s.mo)) { for (let q = 0; q < i.length; q++) for (let a = 0; a < 3; a++) tmp[i[q] * 3 + a] = sb.b[i[q] * 3 + a] + d[q * 3 + a]; const nn = normals(tmp, s.idx, s.rep), dn = new Float32Array(d.length); for (let q = 0; q < i.length; q++) for (let a = 0; a < 3; a++) { dn[q * 3 + a] = nn[i[q] * 3 + a] - sb.nr[i[q] * 3 + a]; tmp[i[q] * 3 + a] = sb.b[i[q] * 3 + a]; } sb.mo[m] = dn; }
-    const e = DATA.eye.m.map((v, i) => v + (DATA.eye.f[i] - v) * k); this.eyeR = e[3] / .199; this.E.uRi.value = .54 - .03 * k; for (const q of [1, -1]) this.E['uC' + q].value.set(e[0] * q, e[1], e[2] + e[5] - .193 * this.eyeR - .002);
-    const aM = new Float32Array(s.n * 4); for (let i = 0; i < s.n; i++) { aM[i * 4] = at.ao[i]; aM[i * 4 + 1] = at.lip[i]; aM[i * 4 + 2] = at.lidU[i]; aM[i * 4 + 3] = at.lidL[i]; } this.M.skin.geometry.setAttribute('aM', new THREE.BufferAttribute(aM, 4));
-    const sg = this.M.suit.geometry; sg.attributes.position.array.set(this.base.suit.b); sg.attributes.position.needsUpdate = true; sg.computeVertexNormals();
-    this.dirty = true; this.buildHair();
+  set(o) { const c = { ...this.cfg }; Object.assign(this.cfg, o); const n = this.cfg; if (c.base !== n.base) BASES[c.base].f !== BASES[n.base].f ? this.build() : this.grow(); else { if (c.hair !== n.hair || c.crown !== n.crown) this.buildHair(); if (c.beard !== n.beard) this.buildBeard(); } this.look(); this.dirty = true; }
+  build() { // 土台の形(0=男性 1=女性)
+    const k = BASES[this.cfg.base].f, at = DATA.parts.skin.at; this.base = {};
+    for (const n of ['skin', 'lashA', 'lashB', 'teeth', 'suit']) { const p = DATA.parts[n], b = new Float32Array(p.n * 3); for (let i = 0; i < b.length; i++) b[i] = p.m[i] + (p.f[i] - p.m[i]) * k; this.base[n] = b; if (n === 'suit') continue; const g = this.M[n].geometry; g.attributes.aR.array.set(b); g.attributes.aR.needsUpdate = true; if (n !== 'skin') { normals(b, p.idx, null, g.attributes.normal.array); g.attributes.normal.needsUpdate = true; } }
+    const e = DATA.eye.m.map((v, i) => v + (DATA.eye.f[i] - v) * k); this.eyeR = e[3] / .199; this.eyeC = [e[0], e[1], e[2] + e[5] - .193 * this.eyeR - .002];
+    const s = DATA.parts.skin, aM = new Float32Array(s.n * 4); for (let i = 0; i < s.n; i++) { aM[i * 4] = at.ao[i]; aM[i * 4 + 1] = at.lip[i]; aM[i * 4 + 2] = at.lidU[i]; aM[i * 4 + 3] = at.lidL[i]; } this.M.skin.geometry.setAttribute('aM', new THREE.BufferAttribute(aM, 4));
+    const sg = this.M.suit.geometry; sg.attributes.position.array.set(this.base.suit); sg.attributes.position.needsUpdate = true; sg.computeVertexNormals();
+    // つまみをつける肌の点と、毛を植えるための面の表
+    const b = this.base.skin, idx = s.idx; this.pin = HANDLES.map(h => { if (['hair', 'crown'].includes(h.tab) || h.n === 'crown') return -1; let bd = 9, bi = 0; for (let i = 0; i < s.n; i++) { const z = b[i * 3 + 2]; if (h.n !== 'ear' && z < (h.n === 'jaw' ? .15 : .5)) continue; const d = (b[i * 3] - h.x) ** 2 + (b[i * 3 + 1] - h.y) ** 2 - (h.n === 'ear' ? 0 : z * .004); if (d < bd) { bd = d; bi = i; } } return bi; });
+    this.nr0 = normals(b, idx, s.rep); const C = this.cell = new Map(); for (let t = 0; t < idx.length; t += 3) { const [i, j, k2] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3], x = (b[i] + b[j] + b[k2]) / 3, y = (b[i + 1] + b[j + 1] + b[k2 + 1]) / 3, z = (b[i + 2] + b[j + 2] + b[k2 + 2]) / 3; if (z < .75 || y > 0 || y < -.45) continue; for (let u = -1; u < 2; u++) for (let w = -1; w < 2; w++) { const q = Math.floor(x / .06) + u + ',' + (Math.floor(y / .06) + w); C.has(q) ? C.get(q).push(t) : C.set(q, [t]); } }
+    this.dirty = true; this.grow();
+  }
+  surf(x, y) { // 正面から見た(x,y)にある肌の面
+    const b = this.base.skin, I = DATA.parts.skin.idx; let best = null; for (const t of this.cell.get(Math.floor(x / .06) + ',' + Math.floor(y / .06)) || []) { const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, d = (b[j] - b[i]) * (b[k + 1] - b[i + 1]) - (b[k] - b[i]) * (b[j + 1] - b[i + 1]); if (abs(d) < 1e-9) continue; const u = ((x - b[i]) * (b[k + 1] - b[i + 1]) - (b[k] - b[i]) * (y - b[i + 1])) / d, v = ((b[j] - b[i]) * (y - b[i + 1]) - (x - b[i]) * (b[j + 1] - b[i + 1])) / d; if (u < -.01 || v < -.01 || u + v > 1.01) continue; const w = [1 - u - v, u, v], z = b[i + 2] * w[0] + b[j + 2] * w[1] + b[k + 2] * w[2]; if (!best || z > best.z) best = { z, i: [i, j, k], w }; } return best;
+  }
+  grow() { this.buildHair(); this.buildBrow(); this.buildBeard(); this.dirty = true; }
+  plant(name, list, K) { // 毛をまとめて1つの形にする
+    const o = this.fur[name]; if (o) { this.group.remove(o.m); o.m.geometry.dispose(); } this.fur[name] = null; if (!list.length) return; const g = ribbons(list, K, 1), m = new THREE.Mesh(g, this.furMat.strand); m.frustumCulled = false; m.receiveShadow = true; this.group.add(m);
+    this.fur[name] = { m, K, rest: g.attributes.position.array.slice(), root: new Uint32Array(list.flatMap(s => s.i)), w: new Float32Array(list.flatMap(s => s.w)) };
+  }
+  buildBrow() {
+    const B = BASES[this.cfg.base], t = clamp((B.p.browW || 0) + this.T.browW, -1.2, 1.4), r = rng(41), K = 6, out = [], n = round(820 * (1 + .35 * t)); this.browT = t;
+    for (const s of [1, -1]) for (let q = 0; q < n; q++) {
+      const u = r() ** .92, v = (r() + r() + r() - 1.5) * .8, x = .125 + .55 * u, h = browH(u, t), y = browY(u) + v * h; let a = lerp(1.0, .2, sm(0, .24, u)) + (v < 0 ? .30 : -.24) * sm(.05, .3, u) - .42 * sm(.55, 1, u) + (r() - .5) * .34; const len = (.058 + r() * .034) * lerp(.55, 1, sm(0, .3, u)) * (1 - .35 * sm(.8, 1, u)), P = []; let px = x, py = y, hit0 = null, lz = 0;
+      for (let k = 0; k < K; k++) { const f = this.surf(s * px, py); if (f) { lz = f.z; hit0 = hit0 || f; } P.push([s * px, py, lz + .004 + .012 * sin(k / (K - 1) * PI * .8)]); a -= .05; px += cos(a) * len / (K - 1); py += sin(a) * len / (K - 1); }
+      if (hit0) out.push({ P, w0: .0016, w1: .0006, rd: r(), lay: .8 + r() * .2, i: hit0.i, w: hit0.w });
+    }
+    this.plant('brow', out, K);
+  }
+  buildBeard() {
+    const ty = this.cfg.beard, W = BEARD_W[ty], r = rng(97), K = 5, out = []; if (ty) {
+      const b = this.base.skin, N = this.nr0, I = DATA.parts.skin.idx, lp = DATA.parts.skin.at.lip, dens = ty === 1 ? 6500 : 24000;
+      for (let t = 0; t < I.length; t += 3) {
+        const i = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3], c = [0, 1, 2].map(a => (b[i[0] + a] + b[i[1] + a] + b[i[2] + a]) / 3); if (c[1] > -.35 || c[1] < -2.05 || c[2] < -.05) continue; const m = beardMask(...c, W[0]); if (lp[I[t]] > -.012 && c[2] > .9) continue; const g = m[0] * W[0] + m[1] * W[1] + m[2] * W[2]; if (g < .03) continue;
+        const e = sub([b[i[1]], b[i[1] + 1], b[i[1] + 2]], [b[i[0]], b[i[0] + 1], b[i[0] + 2]]), f = sub([b[i[2]], b[i[2] + 1], b[i[2] + 2]], [b[i[0]], b[i[0] + 1], b[i[0] + 2]]), ar = hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2, num = ar * dens * min(1, g) * (.55 + .45 * quality2()); let n = Math.floor(num + r());
+        while (n--) {
+          let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = [1 - u - v, u, v], p = [0, 1, 2].map(a => b[i[0] + a] * w[0] + b[i[1] + a] * w[1] + b[i[2] + a] * w[2]), no = unit([0, 1, 2].map(a => N[i[0] + a] * w[0] + N[i[1] + a] * w[1] + N[i[2] + a] * w[2])), sd = p[0] >= 0 ? 1 : -1, mu = m[0] > .3 && W[0];
+          let d = mu ? [sd * (.55 + abs(p[0]) * 2.2), -1, .1] : p[1] < -1.66 ? [-p[0] * .2, -.75, .55] : [sd * .05, -1, .12]; d = d.map((q, a) => q + (r() - .5) * .7); const dn = d[0] * no[0] + d[1] * no[1] + d[2] * no[2]; d = unit(d.map((q, a) => q - no[a] * dn)); const full = ty === 1 ? .010 + r() * .012 : mu ? .05 + r() * .03 : m[1] > .4 ? .06 + r() * .05 : .035 + r() * .03, P = [];
+          for (let k = 0; k < K; k++) { const q = k / (K - 1), up = ty === 1 ? .35 * q : .55 * q - .42 * q * q; P.push([0, 1, 2].map(a => p[a] + d[a] * full * q + no[a] * (.002 + full * up) - (a === 1 ? full * .18 * q * q : 0))); }
+          if (r() > .25 + g * .9) continue; out.push({ P, w0: ty === 1 ? .0010 : quality.hair < 1 ? .0030 : .0024, w1: .0008, rd: r(), lay: ty === 1 ? .12 + r() * .15 : .4 + r() * .4, i, w });
+        }
+      }
+    }
+    this.plant('beard', out, K);
   }
   buildHair() {
     if (this.hair) { this.group.remove(this.hair); this.hair.traverse(o => o.geometry && o.geometry.dispose()); }
-    this.hair = makeHair(this.cfg.hair, this.base.skin.b, DATA.parts.skin, { deformable, depthMat, tune: TUNE.hair, hD: this.hD, mat: this.hairMat || (this.hairMat = hairMaterial(deformable, TUNE.hair, this.hD)) }); this.group.add(this.hair);
+    this.hair = makeHair(this.cfg.hair, this.base.skin, DATA.parts.skin, { deformable, tune: TUNE.hair, hD: this.hD, mat: this.hairMat }); this.group.add(this.hair);
     if (this.crown) this.group.remove(this.crown); this.crown = null; if (this.cfg.crown) { this.crown = makeCrown(deformable, TUNE.crown, this.hD, this.hair.userData.shell); this.group.add(this.crown); }
   }
   look() {
-    const m = MAKEUPS[this.cfg.makeup], U = this.U, col = HAIRCOL[this.cfg.color]; U.uLip.value.set(m.lip); U.uLipIn.value.set(m.lipIn); U.uShadow.value.set(m.shadow); U.uTone.value.set(...m.tone); U.uLipA.value = m.lipA; U.uShA.value = m.shA; U.uLiner.value = m.liner; U.uBlush.value = m.blush; U.uBag.value = m.bag; U.uGloss.value = m.gloss; U.uPale.value = this.cfg.pale || 0;
-    U.uHair.value.set(col[1]); this.hairMat.userData.set(col[1], col[2]); this.E.uIris.value.set(EYES[this.cfg.eye][1]); const bc = new THREE.Color(col[1]).lerp(new THREE.Color('#2a1a12'), .68); this.M.brow.material.color.copy(bc).multiplyScalar(.58); this.M.lashA.visible = !m.lash; this.M.lashB.visible = !!m.lash;
+    const C = this.cfg, B = BASES[C.base], m = MAKEUPS[C.makeup], U = this.U, col = HAIRCOL[C.color]; const plain = !B.f && C.makeup < 3; U.uLip.value.set(plain ? '#ad7866' : m.lip); U.uLipIn.value.set(plain ? '#8f5a50' : m.lipIn); U.uShadow.value.set(m.shadow); U.uTone.value.set(...m.tone); U.uShA.value = m.shA; U.uBag.value = m.bag; U.uGloss.value = m.gloss; U.uPale.value = C.pale || 0;
+    U.uMan.value = 1 - B.f; U.uLipA.value = (plain ? .66 : m.lipA); U.uLiner.value = m.liner * (B.f ? 1 : m.manL ?? 1); U.uBlush.value = m.blush * (B.f ? 1 : .5);
+    U.uHair.value.set(col[1]); this.hairMat.userData.set(col[1], col[2], col[4]); this.E.uIris.value.set(EYES[C.eye][1]); const fc = new THREE.Color(col[1]).lerp(new THREE.Color('#1c1410'), .6), ft = new THREE.Color(col[2]).lerp(new THREE.Color('#3a2a20'), .6); this.furMat.userData.set(fc, ft, (col[4] || 0) * .7); U.uFur.value.copy(fc);
+    this.M.lashA.visible = !m.lash; this.M.lashB.visible = !!m.lash; this.M.lashA.material.opacity = C.makeup ? .95 : B.lash; this.dirty = true;
   }
   active(i) { return !(HANDLES[i].n === 'crown' && !this.cfg.crown); }
-  setPose(o, snap) { this.T.forEach(t => t.fill(0)); for (const k in o) HANDLES.forEach((h, i) => { if (h.n === k || h.id === k) { const [x, y] = o[k]; this.T[i] = [x * (h.sd || 1), y, zOf(h, hypot(x, y))]; } }); if (snap) { this.X = this.T.map(t => t.slice()); this.V = this.T.map(() => [0, 0, 0]); this.update(); } }
-  pull(i, x, y, sym) { const h = HANDLES[i]; if (!h.sd && sym && !['nose', 'crown', 'fringe'].includes(h.n)) x *= .35; const l = hypot(x, y), k = l > h.max ? h.max / l : 1; x *= k; y *= k; const z = zOf(h, min(l, h.max)); this.T[i] = [x, y, z]; if (sym && h.mate >= 0) this.T[h.mate] = [-x, y, z]; return min(1, l / h.max); }
-  poke(s = 1) { this.V.forEach((v, i) => { const m = HANDLES[i].max; for (let k = 0; k < 2; k++) v[k] += (Math.random() - .5) * 7 * m * s; }); }
+  setPose(o, snap) { this.T = zero(); for (const k in o) { const v = o[k]; if (k in this.T) this.T[k] = v; else if (SL[k]) keysOf(k).forEach((q, i) => this.T[q] = Array.isArray(v) ? v[i] : v); } if (snap) { this.X = { ...this.T }; this.V = zero(); this.update(); } }
+  slide(id, v, side) { v = clamp(v, SL[id].min, 1); for (const k of side && SL[id].pair ? [id + side] : keysOf(id)) this.T[k] = v; }
+  val(id, side) { return SL[id].pair ? side ? this.T[id + side] : (this.T[id + 'R'] + this.T[id + 'L']) / 2 : this.T[id]; }
+  // つまみを引く。d は顔の向きをもどした動き [横, 縦, 前後]、t0 はつまんだ時の値、yaw は顔の向き
+  pull(i, d, t0, yaw, sym) {
+    const h = HANDLES[i], s = h.sd || 1, side = sym || !h.sd ? '' : s > 0 ? 'R' : 'L', fr = cos(yaw) ** 2, x = d[0] * s / max(.35, fr), z = d[2] / max(.35, 1 - fr), y = d[1], A = {}; let top = 0; this.held = {};
+    const go = (q, v) => { if (q) A[q[0]] = (A[q[0]] || 0) + v / q[1]; };
+    if (h.n === 'nose') { go(['noseH', .17], z); if (y < 0) go(['noseL', -.12], y); else { go(['noseH', .15], y * fr); go(['noseT', .11], y * (1 - fr)); } } else { go(h.mx, x); go(y < 0 ? h.dn : h.my, y); go(DEPTH[h.n], z); }
+    for (const id in A) { const v = clamp(t0[SL[id].pair ? id + (s > 0 ? 'R' : 'L') : id] + A[id], SL[id].min, 1); this.slide(id, v, side); for (const k of keysOf(id)) this.held[k] = 1; if (abs(A[id]) > .03) top = max(top, abs(v)); }
+    return top;
+  }
+  drop() { this.held = {}; }
+  poke(s = 1) { for (const k in this.V) this.V[k] += (Math.random() - .5) * 9 * s; }
   step(dt) {
-    this.t += dt; const n = max(1, Math.ceil(dt / .008)), h = dt / n;
-    for (let s = 0; s < n; s++) for (let i = 0; i < NH; i++) { const X = this.X[i], V = this.V[i], T = this.T[i], st = i === this.drag || (this.drag >= 0 && HANDLES[this.drag].mate === i), k = st ? 700 : 210, c = st ? 40 : 10; for (let a = 0; a < 3; a++) { V[a] += ((T[a] - X[a]) * k - V[a] * c) * h; X[a] += V[a] * h; } }
+    this.t += dt; const n = max(1, Math.ceil(dt / .01)), h = dt / n, { X, V, T } = this; for (const k of KEYS) { if (X[k] === T[k] && V[k] === 0) continue; const st = this.held[k], K = st ? 800 : 230, c = st ? 46 : 15; for (let s = 0; s < n; s++) { V[k] += ((T[k] - X[k]) * K - V[k] * c) * h; X[k] += V[k] * h; } X[k] = clamp(X[k], -1.12, 1.12); if (abs(T[k] - X[k]) < .0006 && abs(V[k]) < .004) { X[k] = T[k]; V[k] = 0; } }
     this.nextBlink -= dt; if (this.nextBlink < 0) { this.blink = 1; this.nextBlink = 2 + Math.random() * 4; } this.blink = max(0, this.blink - dt * 5.5); for (let k = 0; k < 2; k++) this.gz[k] += (this.gaze[k] - this.gz[k]) * min(1, dt * 8);
     this.update();
   }
-  weights() { // つまみの位置 → 表情モーフの強さ
-    const X = n => this.X[IX[n]], W = {}, bl = sin(this.blink * PI);
+  weights() { // スライダー → 形の変化の強さ。組み合わせで不自然になるところはここで止める
+    const b = BASES[this.cfg.base].p, X = this.X, W = {}, bl = sin(this.blink * PI), e = (id, s = '') => clamp((b[id] || 0) + X[id + s], -1.15, 1.18);
     for (const s of ['R', 'L']) {
-      const u = X('eyeUp' + s)[1] / .28, l = X('eyeLow' + s)[1] / .24, o = X('eyeOut' + s)[1] / .3, bi = X('browIn' + s)[1] / .32, bo = X('browOut' + s)[1] / .38, c = X('corner' + s)[1] / .36, ck = X('cheek' + s)[0] * (s === 'R' ? 1 : -1) / .45;
-      const cl = clamp(-u * .88, 0, .97); W['close' + s] = max(cl, bl * .99); W['wide' + s] = clamp(u, 0, 1) * 1.5; W['big' + s] = clamp(u, 0, 1) * 1.7 + clamp(-l, 0, 1) * 1.1; W['slit' + s] = clamp(l, 0, 1.1) * 1.1; W['tiltUp' + s] = clamp(o, 0, 1) * 2; W['tiltDn' + s] = clamp(-o, 0, 1) * 2.2;
-      W['browIn' + s] = clamp(bi, 0, 1) * 1.6; W['browDn' + s] = clamp(-bi, 0, 1) * 1.5; W['browOut' + s] = clamp(bo, 0, 1) * 1.5; W['smile' + s] = clamp(c + .09, 0, 1.1) * 1.5; W['frown' + s] = clamp(-c, 0, 1.1) * 1.9; W['puff' + s] = clamp(ck, 0, 1) * 1.8; W['slim' + s] = clamp(-ck, 0, 1) * 1.9;
+      const P = Object.fromEntries(['browY', 'browT', 'browX', 'eyeO', 'eyeS', 'eyeT', 'eyeX', 'eyeW', 'lid', 'cheek', 'bone', 'ear', 'wing', 'smile'].map(id => [id, e(id, s)]));
+      P.browY = max(P.browY, -1.05 + .55 * max(0, P.eyeO) + .25 * max(0, P.eyeS)); // 眉は上まぶたより下がらない
+      if (P.eyeO < 0) P.eyeO *= 1 - .18 * max(0, -P.eyeT); if (P.smile > .3) P.eyeO -= (P.smile - .3) * .16; P.cheek -= .12 * max(0, e('open'));
+      if (P.lid < 0) P.eyeO = min(P.eyeO, .8);
+      for (const k in P) { W[k + '+' + s] = max(0, P[k]); W[k + '-' + s] = max(0, -P[k]); } W['close' + s] = bl * (1 - .5 * max(0, -P.eyeO)) * .99;
     }
-    W.open = clamp(-X('lipLow')[1] / .44, 0, 1.05) * .95 - .05; W.upUp = clamp(X('lipUp')[1] / .25, 0, 1) * 1.1; return W;
+    for (const id of ['jaw', 'chinL', 'chinW', 'chinF', 'noseH', 'noseL', 'noseW', 'noseT', 'mouthW', 'lip', 'mouthY', 'deep']) { const v = e(id); W[id + '+'] = max(0, v); W[id + '-'] = max(0, -v); }
+    // 輪郭・鼻・口は、3つ以上を同時に端まで動かしたときだけ、ほどよく丸める
+    for (const [lim, ids] of [[1.45, ['jaw', 'chinL', 'chinW', 'chinF', 'cheek', 'bone']], [1.4, ['noseH', 'noseL', 'noseW', 'noseT']], [1.35, ['mouthW', 'lip', 'mouthY', 'smile']]]) {
+      const ks = ids.flatMap(id => SL[id].pair ? ['+R', '-R', '+L', '-L'].map(q => id + q) : [id + '+', id + '-']), n = sqrt(ks.reduce((a, k) => a + W[k] ** 2 * (/[RL]$/.test(k) ? .5 : 1), 0)); if (n > lim) { const q = (lim / n) ** .85; for (const k of ks) W[k] *= q; }
+    }
+    for (const s of ['R', 'L']) { W['cheek-' + s] *= 1 - .4 * W['jaw+']; W['smile-' + s] *= .82 - .2 * W['mouthW+']; }
+    W['noseL+'] *= 1 - .35 * W['mouthY+']; W['noseT-'] *= 1 - .5 * min(1, W['noseL+']);
+    W['mouthY+'] = min(W['mouthY+'], 1 - .75 * W['noseL+']); W['mouthY-'] *= 1 - .3 * W['chinL-']; W['age+'] = max(0, e('age')); W.open = clamp(e('open'), 0, 1.1); return W;
   }
   update() {
-    HANDLES.forEach((h, i) => { const X = this.X[i], n = h.n === 'nose'; this.hD.value[i].set(X[0] * h.k * (n ? .75 : 1), X[1] * h.k * (n ? .32 : 1), X[2] * h.k); });
-    const W = this.weights(); this.uOpen.value = sm(.02, .2, max(W.open, W.upUp * .6)); let ch = this.dirty; for (const k in W) if (abs(W[k] - (this.w[k] || 0)) > .0015) { ch = true; break; }
-    if (ch) { this.w = W; this.dirty = false; for (const n of ['skin', 'brow', 'lashA', 'lashB', 'teeth']) { if ((n === 'lashA' || n === 'lashB') && !this.M[n].visible) continue; const B = this.base[n], g = this.M[n].geometry, p = g.attributes.position, q = g.attributes.normal; p.array.set(B.b); q.array.set(B.nr); const mo = DATA.parts[n].mo; for (const k in W) { const w = W[k], m = mo[k]; if (!m || abs(w) < .002) continue; const { i, d } = m, dn = B.mo[k]; for (let j = 0; j < i.length; j++) { const a = i[j] * 3, b = j * 3; p.array[a] += d[b] * w; p.array[a + 1] += d[b + 1] * w; p.array[a + 2] += d[b + 2] * w; if (dn) { q.array[a] += dn[b] * w; q.array[a + 1] += dn[b + 1] * w; q.array[a + 2] += dn[b + 2] * w; } } } p.needsUpdate = q.needsUpdate = true; } }
-    const e = new THREE.Euler(-this.gz[1] * .5, this.gz[0] * .5, 0), m4 = new THREE.Matrix4().makeRotationFromEuler(e); this.E.uGaze.value.setFromMatrix4(m4); this.E.uSc1.value = this.eyeR + .11 * (W.bigR || 0); this.E['uSc-1'].value = this.eyeR + .11 * (W.bigL || 0);
+    const W = this.weights(), X = this.X, D = this.hD.value, hv = X.hairV, pos = v => max(0, v);
+    D[FX.hairSR].set(hv * (hv > 0 ? .40 : .07), hv * .05, 0); D[FX.hairSL].set(-D[FX.hairSR].x, D[FX.hairSR].y, 0); D[FX.top].set(0, hv * (hv > 0 ? .34 : .05), 0); D[FX.fringe].set(0, -X.fringe * .17, .02 * abs(X.fringe)); D[FX.crown].set(0, X.crown * .5, 0);
+    for (const s of ['R', 'L']) { const g = s === 'R' ? 1 : -1; D[FX['cheek' + s]].set(g * .13 * W['cheek+' + s], 0, .02 * W['cheek+' + s]); D[FX['jaw' + s]].set(g * .12 * W['jaw+'], 0, 0); D[FX['ear' + s]].set(g * (.05 * W['ear+' + s] + .10 * W['wing+' + s]), 0, 0); }
+    this.uOpen.value = sm(.03, .25, W.open + .22 * max(0, W['smile+R'] + W['smile+L'] - .7)); let ch = this.dirty; for (const k in W) if (abs(W[k] - (this.W[k] || 0)) > .0012) { ch = true; break; }
+    const B = BASES[this.cfg.base], U = this.U; U.uTan.value = clamp(B.tone + X.tone * .9, -1, 1.3); U.uAge.value = W['age+']; U.uBrowW.value = this.browT; U.uBrow.value = .62 + .12 * this.browT; U.uLid.value = clamp(((B.p.lid || 0) + X.lidR) * .5 + .45, 0, 1); const bw = BEARD_W[this.cfg.beard], bd = .62 + .38 * X.beardD; U.uBeard.value.set(...bw.map((v, i) => max(v * bd * (this.cfg.beard === 1 ? .7 : .95), (1 - B.f) * .1)));
+    if (this.fur.beard) this.furMat.userData.dens.value = 1; if (abs(clamp((B.p.browW || 0) + this.T.browW, -1.2, 1.4) - this.browT) > .04) this.buildBrow(), ch = true;
+    if (ch) {
+      this.W = W; this.dirty = false;
+      for (const n of ['skin', 'lashA', 'lashB', 'teeth']) { if (!this.M[n].visible) continue; const g = this.M[n].geometry, p = g.attributes.position, a = p.array, mo = DATA.parts[n].mo; a.set(this.base[n]); for (const k in W) { const w = W[k], m = mo[k]; if (!m || w < .002) continue; const { i, d } = m; for (let j = 0, q = 0; j < i.length; j++, q += 3) { const v = i[j] * 3; a[v] += d[q] * w; a[v + 1] += d[q + 1] * w; a[v + 2] += d[q + 2] * w; } } p.needsUpdate = true; if (n === 'skin') { normals(a, DATA.parts.skin.idx, DATA.parts.skin.rep, g.attributes.normal.array); g.attributes.normal.needsUpdate = true; } }
+      const a = this.M.skin.geometry.attributes.position.array, r = this.base.skin; for (const n in this.fur) { const f = this.fur[n]; if (!f) continue; const P = f.m.geometry.attributes.position, V = f.K * 2; for (let s = 0, q = 0; s < f.root.length / 3; s++) { const i = f.root[s * 3], j = f.root[s * 3 + 1], k = f.root[s * 3 + 2], u = f.w[s * 3], v = f.w[s * 3 + 1], w = f.w[s * 3 + 2]; const dx = (a[i] - r[i]) * u + (a[j] - r[j]) * v + (a[k] - r[k]) * w, dy = (a[i + 1] - r[i + 1]) * u + (a[j + 1] - r[j + 1]) * v + (a[k + 1] - r[k + 1]) * w, dz = (a[i + 2] - r[i + 2]) * u + (a[j + 2] - r[j + 2]) * v + (a[k + 2] - r[k + 2]) * w; for (let c = 0; c < V; c++, q += 3) { P.array[q] = f.rest[q] + dx; P.array[q + 1] = f.rest[q + 1] + dy; P.array[q + 2] = f.rest[q + 2] + dz; } } P.needsUpdate = true; }
+      for (const [s, g, o] of [['R', 1, 0], ['L', -1, 4]]) { const c = [this.eyeC[0] * g, this.eyeC[1], this.eyeC[2]]; for (const k in DATA.eyeMo) { const w = W[k]; if (w) for (let q = 0; q < 3; q++) c[q] += DATA.eyeMo[k][o + q] * w; } this.E['uC' + g].value.set(...c); this.E['uSc' + g].value = this.eyeR * (1 + .13 * W['eyeS+' + s] - .07 * W['eyeS-' + s] + .05 * W['eyeO+' + s]); }
+    }
+    const e = new THREE.Euler(-this.gz[1] * .5, this.gz[0] * .5, 0), m4 = new THREE.Matrix4().makeRotationFromEuler(e); this.E.uGaze.value.setFromMatrix4(m4);
   }
-  handlePos(i) { const h = HANDLES[i], o = h.p.slice(); HANDLES.forEach((k, j) => { const X = this.X[j]; const d = (h.p[0] - k.p[0]) ** 2 + (h.p[1] - k.p[1]) ** 2 + ((h.p[2] - k.p[2]) * .8) ** 2, w = j === i ? .92 : exp(-d / (k.sig * k.sig)) * k.k * .7; if (w > .02) for (let a = 0; a < 3; a++) o[a] += X[a] * w; }); return o; }
+  handlePos(i) { // つまみの今の位置と、肌の向き
+    const h = HANDLES[i], v = this.pin[i] * 3; if (v >= 0) { const g = this.M.skin.geometry.attributes, a = g.position.array, n = g.normal.array; return [a[v], a[v + 1], a[v + 2], n[v], n[v + 1], n[v + 2]]; }
+    const D = this.hD.value; if (h.n === 'hairS') { const d = D[h.sd > 0 ? FX.hairSR : FX.hairSL]; return [h.x + d.x, h.y + d.y, .2, h.sd, 0, .5]; } if (h.n === 'fringe') return [0, h.y + D[FX.fringe].y, 1.35, 0, .2, 1]; return [0, h.y + .12 + D[FX.crown].y + D[FX.top].y * .6, .85, 0, .3, 1];
+  }
 }
-// 判定に使う特徴量。目標位置(T)から計算するので、揺れている最中でもぶれない
+const DEPTH = { chin: ['chinF', .14], jaw: ['jaw', -.15], ear: ['ear', -.22], lipUp: ['lip', .07], lipLow: ['lip', .07], brow: ['deep', .09], browIn: ['deep', .09], browOut: ['deep', .09], cheek: ['bone', .11] }; // 横から見て前後に引いたとき
+const STYLES_LONG = STYLES.flatMap((s, i) => s.lg ? [i] : []), quality2 = () => quality.hair < 1 ? .1 : 1, round = Math.round;
+// 判定に使う特徴量。スライダーの目標値から計算するので、揺れている最中でもぶれない
 Head.prototype.features = function () {
-  const T = this.T, C = this.cfg, R = n => T[IX[n + 'R']], L = n => T[IX[n + 'L']], O = n => T[IX[n]], avgY = n => (R(n)[1] + L(n)[1]) / 2, out = n => (R(n)[0] - L(n)[0]) / 2, len = v => hypot(v[0], v[1]), M = n => HANDLES[IX[n] ?? IX[n + 'R']].max;
-  let as = 0; HANDLES.forEach((h, i) => { if (h.sd > 0) { const a = T[i], b = T[h.mate]; as += hypot(a[0] + b[0], a[1] - b[1]) / h.max; } });
-  const col = HAIRCOL[C.color][3], is = (...a) => +a.includes(col);
+  const T = this.T, C = this.cfg, v = id => this.val(id); let as = 0; for (const s of SLIDERS) if (s.pair) as += abs(T[s.id + 'R'] - T[s.id + 'L']) ** 1.2;
+  const col = HAIRCOL[C.color][3], is = (...a) => +a.includes(col), long = STYLES_LONG.includes(C.hair);
   return {
-    browTilt: (avgY('browOut') - avgY('browIn')) / .58, browPinch: -out('browIn') / .2, eyeOpen: (avgY('eyeUp') - avgY('eyeLow')) / .44, eyeTilt: avgY('eyeOut') / .27, eyeWide: out('eyeOut') / .27,
-    nose: len(O('nose')) / .7, cheek: out('cheek') / .42, jaw: out('jaw') / .44, chin: -O('chin')[1] / .66, smile: avgY('corner') / .34, mouthWide: out('corner') / .34, mouthOpen: (O('lipUp')[1] - O('lipLow')[1]) / .6,
-    ear: (len(R('ear')) + len(L('ear'))) / 1.4, crown: C.crown ? len(O('crown')) / .62 : 0, hairBig: max((len(R('hairS')) + len(L('hairS'))) / 1.5, len(O('fringe')) / .52), sym: clamp(1.15 - as * .45, 0, 1),
-    hairWarm: is('black', 'brown', 'gold'), hairMoon: +([2, 4, 5].includes(C.hair) || !!is('purple', 'blue')), hairDim: is('black', 'gray', 'blue', 'white'), hairBlack: is('black'),
-    mkNatural: +(C.makeup === 1), mkSmoky: +(C.makeup === 2), mkBare: +(C.makeup === 0), mkClean: +(C.makeup < 2), mkStage: +(C.makeup === 3),
+    browTilt: v('browT'), browPinch: -v('browX'), eyeOpen: clamp(v('eyeO') + .25 * v('eyeS'), -1, 1), eyeTilt: v('eyeT'), eyeWide: v('eyeW'), nose: v('noseH'), cheek: v('cheek'), jaw: v('jaw'), chin: v('chinL'), smile: v('smile'), mouthWide: v('mouthW'), mouthOpen: v('open'),
+    ear: max(v('ear'), v('wing') * .8), crown: C.crown ? v('crown') : 0, hairBig: v('hairV'), sym: clamp(1.15 - as * .55, 0, 1), beard: +(C.beard > 1),
+    hairWarm: is('black', 'brown', 'gold'), hairMoon: +(long || !!is('purple', 'blue')), hairDim: is('black', 'gray', 'blue', 'white'), hairBlack: is('black'),
+    mkNatural: +(C.makeup === 1), mkSmoky: +(C.makeup === 2), mkBare: +(C.makeup === 0), mkClean: +(C.makeup < 2), mkFresh: +(C.makeup < 2 && C.beard === 0), mkStage: +(C.makeup === 3),
   };
 };
-// お手本(各国顔の理想形)
 export const IDEAL = {
-  found: { cfg: { type: 0, hair: 0, color: 1, makeup: 1, eye: 0 }, pose: { browOut: [.05, .3], browIn: [-.02, -.12], eyeUp: [0, .2], eyeLow: [0, -.06], nose: [0, -.4], jaw: [.27, .0], corner: [.03, .03] } },
-  lure: { cfg: { type: .6, hair: 4, color: 6, makeup: 2, eye: 4 }, pose: { eyeUp: [0, -.14], eyeOut: [.17, .07], cheek: [-.22, 0], chin: [0, -.32], browOut: [.08, .05] } },
-  ruin: { cfg: { type: .35, hair: 2, color: 5, makeup: 0, eye: 2 }, pose: { eyeOut: [.02, -.2], eyeUp: [0, -.12], browOut: [.02, -.14], browIn: [0, .2], corner: [0, -.17], cheek: [-.08, 0] } },
-  save: { cfg: { type: 0, hair: 1, color: 3, makeup: 1, eye: 1 }, pose: { corner: [.1, .24], lipLow: [0, -.27], cheek: [.22, .08], eyeOut: [0, -.13], ear: [.12, .5] } },
-  guard: { cfg: { type: 0, hair: 3, color: 0, makeup: 0, eye: 0 }, pose: { browIn: [-.12, -.13], eyeUp: [0, -.12], jaw: [.3, -.02], chin: [0, -.28], corner: [.16, -.03] } },
+  found: { cfg: { base: 0, hair: 2, color: 0, makeup: 1, eye: 0, beard: 0 }, pose: { browT: .54, browW: .3, browY: .15, eyeO: .46, noseH: .58, jaw: .62, deep: .5, smile: .12, chinW: .2, tone: .2 } },
+  lure: { cfg: { base: 1, hair: 7, color: 0, makeup: 2, eye: 0, beard: 0 }, pose: { eyeO: -.25, eyeW: .6, cheek: -.58, chinL: .5, browT: .1, jaw: -.3, chinW: -.3, noseH: .3, deep: .3 } },
+  ruin: { cfg: { base: 1, hair: 3, color: 0, makeup: 0, eye: 0, beard: 0 }, pose: { eyeT: -.6, eyeO: -.22, browT: -.6, browY: .2, smile: -.38, cheek: -.3 } },
+  save: { cfg: { base: 0, hair: 0, color: 1, makeup: 1, eye: 0, beard: 0 }, pose: { smile: .62, open: .45, cheek: .5, eyeT: -.5, browY: .25, ear: .52 } },
+  guard: { cfg: { base: 3, hair: 4, color: 0, makeup: 0, eye: 0, beard: 1 }, pose: { browX: -.55, browW: .5, browY: -.15, eyeO: -.24, jaw: .6, chinL: .45, mouthW: .45, smile: -.1, age: -.5 } },
 };
 // 名前, 色, 毛先の色, 系統(判定用)
-export const HAIRCOL = [['ブラック', '#100d0d', '#1b1614', 'black'], ['ダークブラウン', '#2b1a12', '#4a2d1e', 'brown'], ['アッシュブラウン', '#5a4332', '#8a6b50', 'brown'], ['ハニーブロンド', '#a87c48', '#d9b57a', 'gold'], ['プラチナ', '#cfc4b2', '#efe8da', 'white'], ['シルバーグレー', '#71757d', '#aab0ba', 'gray'], ['ラベンダー', '#7d6a9c', '#b5a2d2', 'purple'], ['アイスブルー', '#6f96b4', '#b3d3e6', 'blue'], ['ローズピンク', '#b3687c', '#e5a5b2', 'pink'], ['ワインレッド', '#5b1420', '#8c2634', 'red']];
+export const HAIRCOL = [['ブラック', '#0e0c0c', '#171312', 'black', 0], ['ダークブラウン', '#21150f', '#38241a', 'brown', 0], ['ライトブラウン', '#4a3120', '#7a5638', 'brown', 0], ['ブロンド', '#8d6a3e', '#c9a468', 'gold', 0], ['ロマンスグレー', '#1f1d1d', '#35322f', 'gray', .42], ['白髪', '#8f8c86', '#d9d5cc', 'white', .5], ['アッシュ', '#55575a', '#85888c', 'gray', .1], ['ブルーブラック', '#0f1a2b', '#22385a', 'blue', 0], ['プラム', '#2b1730', '#553060', 'purple', 0], ['ボルドー', '#3a0f16', '#641c26', 'red', 0]];
 // 撮影スタジオ風の照明
 export function studio(scene, renderer, light = {}) {
   const env = new THREE.Scene(); env.background = new THREE.Color(0x1a1b1f); const box = (x, y, z, w, h, c, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m); };

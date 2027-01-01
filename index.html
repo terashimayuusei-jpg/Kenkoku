@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <title>建国顔で建国</title>
-<meta name="claude:search" content="リアルな3Dの王様の顔を指でひっぱって表情を作り、その顔で国を動かすゲーム。髪型・髪色・メイク・瞳を変えてアイドルのような顔も作れる。3Dの島の地図で建国顔・傾国顔・亡国顔・救国顔・護国顔を使い分け、各地に拠点を持つドヤ帝国と競いながら、10年(10分)でお金を増やす。写真スタジオのような落ち着いた見た目のバカゲー。">
+<meta name="claude:search" content="日本の俳優のような、リアルな3Dの王様の顔を作り、その顔で国を動かすゲーム。顔は360度まわせて、点を引っぱるか部位ごとのスライダーで、眉・目・鼻・口・輪郭・髪・ひげを細かく調整できる。3Dの島の地図で建国顔・傾国顔・亡国顔・救国顔・護国顔を使い分け、各地に拠点を持つドヤ帝国と競いながら、10年(10分)でお金を増やす。">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap">
@@ -11,7 +11,7 @@
   <div id="paper"></div>
   <canvas id="gl" aria-label="王様の顔と、王国の地図"></canvas>
   <div id="pins"></div>
-  <section id="stage" hidden><div id="top"></div><button id="ref" hidden></button><div id="bot"></div></section>
+  <section id="stage" hidden><div id="top"></div><nav id="views" aria-label="顔の向き" hidden></nav><button id="ref" hidden></button><div id="bot"></div></section>
   <header id="hud" hidden>
     <div class="row"><p class="money"><b id="money">0</b>万<small id="inc"></small></p>
       <button class="ico" id="bAll" aria-label="地図全体を見る"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button><button class="ico" id="bSnd" aria-label="音"></button><button class="ico" id="bPause" aria-label="一時停止"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button></div>

@@ -9,7 +9,7 @@ export const Logic = (() => {
   const EMPIRE = { name: 'ドヤ帝国', king: 'ドヤ顔皇帝ドヤール', color: '#93283a' };
   const base = (name, at, mil, rich, taste, main) => ({ name, king: EMPIRE.king, foe: 1, emp: 1, main, at, color: EMPIRE.color, p: { mil, mood: 6, rich, bond: 1 }, taste });
   const NATIONS = [
-    base('帝都ドヤポリス', [3, 0], 8, 9, 'crown', 1), base('西の見張り砦', [0, 2], 6, 4, 'ear'), base('東の港町', [6, 2], 4, 8, 'lip'), base('南東の鉱山町', [6, 8], 5, 7, 'nose'), base('南の飛び地', [1, 9], 3, 5, 'hair'),
+    base('帝都ドヤポリス', [3, 0], 8, 9, 'crown', 1), base('西の見張り砦', [0, 2], 6, 4, 'ear'), base('東の港町', [6, 2], 4, 8, 'lip'), base('南東の鉱山町', [6, 8], 5, 7, 'beard'), base('南の飛び地', [1, 9], 3, 5, 'hair'),
     { name: 'ションボリ王国', king: '涙王ショボーン', foe: 0, at: [0, 6], color: '#2f7f8c', p: { mil: 2, mood: 3, rich: 6, bond: 5 }, taste: 'hair' },
     { name: 'モチモチ共和国', king: 'もち大統領プクー', foe: 0, at: [4, 9], color: '#b76a80', p: { mil: 3, mood: 7, rich: 4, bond: 6 }, taste: 'nose' },
     { name: 'オヒルネ諸島', king: '寝太郎酋長スヤァ', foe: 0, at: [6, 5], color: '#b3803a', p: { mil: 4, mood: 9, rich: 5, bond: 4 }, taste: 'ear' },
